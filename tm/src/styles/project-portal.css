@@ -7232,3 +7232,14 @@ body.pp-clay-zoom-open { overflow: hidden; }
 .pp-opt-phase-notes-sub { font-weight: 600; text-transform: none; letter-spacing: 0; color: #94a3b8; margin-left: 6px; }
 .pp-opt-job-notes-old .pp-tab-notes-label { color: #64748b; }
 .pp-opt-job-notes-old .pp-tab-notes-textarea { background: #fffbeb; border-color: #fde68a; }
+
+/* the same cast name in two phases of a job (2026-11-30): pointed out (amber box + banner), never changed */
+.pp-cast-card-num-input.pp-cast-num-dup:not(.pp-cast-num-conflict) { outline: 2px solid #f59e0b; outline-offset: -1px; background: #fffbeb; }
+.pp-cast-dup-banner { margin: 0 0 12px; padding: 10px 14px; border: 1px solid #f59e0b; border-left-width: 5px; border-radius: 8px; background: #fffbeb; color: #78350f; font-size: 13px; line-height: 1.4; }
+.pp-cast-dup-title { font-weight: 700; text-transform: uppercase; letter-spacing: .03em; font-size: 12px; }
+.pp-cast-dup-text { margin: 2px 0 8px; }
+.pp-cast-dup-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.pp-cast-dup-item { display: inline-flex; align-items: center; gap: 5px; background: #fff; border: 1px solid #fcd34d; border-radius: 999px; padding: 2px 10px; white-space: nowrap; }
+.pp-cast-dup-item b { color: #111827; }
+.pp-cast-dup-in { color: #b45309; font-size: 11px; }
+.pp-cast-dup-phase { font-weight: 600; }

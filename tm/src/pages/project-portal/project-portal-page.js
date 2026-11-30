@@ -135,7 +135,7 @@ import { REPAIR_KIT_PREFIX, REPAIR_KIT_LABEL, normRepairKit, repairKitStates, re
 import { activateJigListTab } from './jig-list.js?v=20261124-2';
 import { CI_DEPENDENT, MS, CI_STATE, milestonesApply, AUTO_MILESTONES, PORTAL_MANUAL_MILESTONES, APPROVALS_TAB_ITEMS } from '../../config/milestones-config.js?v=20261119-1';
 import { SLUMP_TARGET_DEFAULTS, FINAL_BACKUP_PIG_REDUCTION_PCT, parsePigReduction, BT_IMPORT_META, btOverrides, btImportStamp, btStampDate, additiveAmount, batchTotalsRows, renderBatchTotals, clampSlumpTarget, formatSlumpLabel, renderSlumpGraphic, renderBatchTicketCard, BATCH_PRINT_CSS, leftOverTicket } from '../../services/batch-ticket-render.js?v=20261125-1';
-import { finishingProductsHtml, faceSqFtOfInventory, loadFinishingDefs, initFinishingEditor } from '../../services/finishing-products.js?v=20261124-2';   // moved out 2026-10-30 so the weekly's week print shares the ticket code
+import { finishingProductsHtml, faceSqFtOfInventory, loadFinishingDefs, initFinishingEditor } from '../../services/finishing-products.js?v=20261130-2';   // moved out 2026-10-30 so the weekly's week print shares the ticket code
 import { loadBatchRules, saveBatchRules, rulesSizing, rulesPigReduction, drawBatchRulesPanel, setBatchRulesStatus, updateBatchRulesFloat, loadBatchPresets, saveBatchPreset, deleteBatchPreset } from '../../services/batch-rules.js?v=20261125-5';   // job batching rules (2026-11-25)
 import { invHash as invHashShared, invFingerprintRows, invColourFingerprintRows, invTypeColourFingerprintRows, printRebase } from '../../services/inventory-marks.js?v=20261124-4';
 import { loadMilestonesForProject, saveMilestone, isMilestonesMigrationPending, loadLayoutConditions, loadLayoutConditionsForCastings, LAYOUT_CONDITION_PREFIX, layoutConditionNote, parseLayoutCondition, sideWords } from '../../services/milestones-service.js';
@@ -1475,6 +1475,7 @@ function renderCastings() {
     renderApprovalsCard();
     renderTypeMaster();
     renderInventorySearch();
+    renderCastDupBanner();
 
     const hasProject = !!currentProjectNumber;
     needsSave.hidden = hasProject;
@@ -1538,7 +1539,7 @@ function renderCastingCard(c) {
                     </svg>
                 </div>
                 <div class="pp-cast-card-num">
-                    <input type="text" class="pp-cast-card-num-input" data-field="casting_number" value="${escapeAttr(c.casting_number || '')}" />
+                    <input type="text" class="pp-cast-card-num-input${castDupTitle(c) ? ' pp-cast-num-dup' : ''}" data-field="casting_number" value="${escapeAttr(c.casting_number || '')}"${castDupTitle(c) ? ` title="${escapeAttr(castDupTitle(c))}"` : ''} />
                 </div>
                 <div class="pp-cast-card-desc">
                     <input type="text" class="pp-cast-card-desc-input" data-field="description" value="${escapeAttr(c.description || '')}" placeholder="(no description)" />
@@ -1828,9 +1829,10 @@ async function handleAddCastingClick() {
     // Fast path: when we have a valid auto-suggested number, create the
     // casting immediately. This avoids a draft state where rapid second
     // clicks could collide on the same suggested number.
+    const suggestedElsewhere = suggested ? castNameElsewhere(suggested, currentPhasesEnabled ? currentPhaseId : null) : [];
     if (suggested) {
-        if (phaseScoped.some(c => (c.casting_number || '').toLowerCase() === suggested.toLowerCase())) {
-            // Suggestion already taken — fall through to manual draft input.
+        if (phaseScoped.some(c => (c.casting_number || '').toLowerCase() === suggested.toLowerCase()) || suggestedElsewhere.length) {
+            // Suggestion already taken (in this phase, or by another phase of the job) — fall through to manual draft input.
         } else {
             list.hidden = false;
             empty.hidden = true;
@@ -1903,6 +1905,11 @@ async function handleAddCastingClick() {
     }
     numInput.focus();
     numInput.select();
+    if (suggestedElsewhere.length) {
+        numInput.classList.add('pp-cast-num-conflict');
+        showToast(`The next name here would be "${suggested}", but ${castPhasesText(suggestedElsewhere)} already ${new Set(suggestedElsewhere.map(c => c.phase_id || null)).size > 1 ? 'have' : 'has'} a cast "${suggested}". ${CAST_UNIQUE_RULE} Type a name no other phase uses.`, 'warning', 10000);
+    }
+    numInput.addEventListener('input', () => numInput.classList.remove('pp-cast-num-conflict'));
 
     let blurTimer = null;
     const cleanup = () => card.remove();
@@ -1917,6 +1924,13 @@ async function handleAddCastingClick() {
         }
         if (getCastingsForActivePhase().some(c => (c.casting_number || '').toLowerCase() === num.toLowerCase())) {
             showToast(currentPhasesEnabled ? 'That casting # already exists in this phase.' : 'That casting # already exists for this project.', 'error');
+            numInput.focus();
+            return;
+        }
+        const elsewhere = castNameElsewhere(num, currentPhasesEnabled ? currentPhaseId : null);
+        if (elsewhere.length) {                          // a name another phase of the job has (2026-11-30)
+            numInput.classList.add('pp-cast-num-conflict');
+            showToast(`Cast "${num}" is already used in ${castPhasesText(elsewhere)}. ${CAST_UNIQUE_RULE} Type another name.`, 'error', 10000);
             numInput.focus();
             return;
         }
@@ -2109,6 +2123,7 @@ async function handleCreateRemakeSubmit() {
         while (phaseScoped.some(c => (c.casting_number || '') === String(n))) n++;
         suggested = String(n);
     }
+    suggested = castNameFreeOnJob(suggested);            // never a name another phase of the job has (2026-11-30)
 
     if (submitBtn) submitBtn.disabled = true;
     try {
@@ -2380,22 +2395,102 @@ async function handleImportRemakesConfirm() {
     }
 }
 
+// ---- Cast names unique ACROSS the phases of a job (2026-11-30) ------------------------------------------------
+// The database only refuses the same cast name inside one phase. The Releasability Board, the weekly and the
+// Optimizer find a cast by job + cast name, so one name in two phases gets mixed up (user rule 2026-11-12: unique
+// across phases). A new cast / a rename to a name another phase already has is refused and the phase is named.
+// Names that already clash are only POINTED OUT (banner over the list + amber box), nothing is changed.
+const CAST_UNIQUE_RULE = 'Cast names must be unique across all phases of a job.';
+const castNameKey = (v) => String(v ?? '').trim().toUpperCase();          // as the board compares them
+const castPhaseNameOf = (id) => currentPhases.find(ph => ph.id === id)?.phase_name || (id ? 'another phase' : 'no phase');
+/** The castings in OTHER phases of this job that carry this cast name. */
+function castNameElsewhere(name, phaseId, exceptId = null) {
+    if (!currentPhasesEnabled) return [];
+    const key = castNameKey(name);
+    if (!key) return [];
+    return currentCastings.filter(c => c.id !== exceptId && (c.phase_id || null) !== (phaseId || null) && castNameKey(c.casting_number) === key);
+}
+/** 'phase "P1"' / 'phases "P1" and "P2"' for the castings found. */
+function castPhasesText(list) {
+    const order = new Map(currentPhases.map((ph, i) => [ph.id, i]));
+    const ids = [...new Set(list.map(c => c.phase_id || null))].sort((a, b) => (order.get(a) ?? 999) - (order.get(b) ?? 999));
+    const q = ids.map(id => `"${castPhaseNameOf(id)}"`);
+    return q.length > 1 ? 'phases ' + q.slice(0, -1).join(', ') + ' and ' + q[q.length - 1] : 'phase ' + q[0];
+}
+/** Tooltip of a cast-name box whose name another phase has too ('' when it is the only one). */
+function castDupTitle(c) {
+    const where = castNameElsewhere(c.casting_number, c.phase_id, c.id);
+    return where.length ? `"${String(c.casting_number || '').trim()}" is also used in ${castPhasesText(where)}. ${CAST_UNIQUE_RULE} Rename one of them.` : '';
+}
+/** A name for a casting made by the portal itself (remake casting) that no casting of the job has, counting on from `name`. */
+function castNameFreeOnJob(name) {
+    const taken = (k) => currentCastings.some(c => castNameKey(c.casting_number) === castNameKey(k));
+    if (!currentPhasesEnabled || !taken(name)) return name;
+    const m = String(name).match(/^(.*?)(\d+)$/);
+    const prefix = m ? m[1] : String(name) + ' ';
+    const width = m ? m[2].length : 1;
+    let n = m ? Number(m[2]) : 1;
+    for (let i = 0; i < 1000; i++) { n += 1; const next = prefix + String(n).padStart(width, '0'); if (!taken(next)) return next; }
+    return name;
+}
+/** The banner over the casting list: every cast name two phases share, with the phases. */
+function renderCastDupBanner() {
+    const anchor = document.getElementById('pp-castings-empty');
+    if (!anchor) return;
+    let box = document.getElementById('pp-cast-dup-banner');
+    const by = new Map();
+    if (currentProjectNumber && currentPhasesEnabled) {
+        for (const c of currentCastings) { const k = castNameKey(c.casting_number); if (!k) continue; if (!by.has(k)) by.set(k, []); by.get(k).push(c); }
+    }
+    const clashes = [...by.values()].filter(list => new Set(list.map(c => c.phase_id || null)).size > 1)
+        .sort((a, b) => castNameKey(a[0].casting_number).localeCompare(castNameKey(b[0].casting_number), undefined, { numeric: true }));
+    if (!clashes.length) { box?.remove(); return; }
+    if (!box) { box = document.createElement('div'); box.id = 'pp-cast-dup-banner'; box.className = 'pp-cast-dup-banner'; box.setAttribute('role', 'status'); anchor.before(box); }
+    const order = new Map(currentPhases.map((ph, i) => [ph.id, i]));
+    const items = clashes.map(list => {
+        const ids = [...new Set(list.map(c => c.phase_id || null))].sort((a, b) => (order.get(a) ?? 999) - (order.get(b) ?? 999));
+        return `<span class="pp-cast-dup-item"><b>${escapeHtml(String(list[0].casting_number || '').trim())}</b><span class="pp-cast-dup-in">in</span>${ids.map(id => `<span class="pp-cast-dup-phase">${escapeHtml(castPhaseNameOf(id))}</span>`).join('<span class="pp-cast-dup-in">+</span>')}</span>`;
+    }).join('');
+    box.innerHTML = `<div class="pp-cast-dup-title">Same cast name in more than one phase</div>
+        <div class="pp-cast-dup-text">${CAST_UNIQUE_RULE} Rename these so every name is used once on the job (for example 1A and 1B):</div>
+        <div class="pp-cast-dup-list">${items}</div>`;
+}
+/** The amber boxes + the banner, after a rename (the cards are not redrawn while someone types). */
+function refreshCastDupMarks() {
+    document.querySelectorAll('#pp-castings-list .pp-cast-card[data-casting-id]').forEach(card => {
+        const c = currentCastings.find(x => x.id === card.getAttribute('data-casting-id'));
+        const inp = card.querySelector('.pp-cast-card-header input[data-field="casting_number"]');
+        if (!c || !inp || inp.classList.contains('pp-cast-num-conflict')) return;
+        const tip = castDupTitle(c);
+        if (tip) { inp.classList.add('pp-cast-num-dup'); inp.title = tip; }
+        else if (inp.classList.contains('pp-cast-num-dup')) { inp.classList.remove('pp-cast-num-dup'); inp.removeAttribute('title'); }
+    });
+    renderCastDupBanner();
+}
+
 const castNumConflictShown = new Map();   // castingId -> the typed number the toast was last shown for (one toast per attempt)
 /** A cast number another casting on the job already has can never save: say so, and put the saved number back once
- *  the PM leaves the box (not while typing, "1" on the way to "1A" must not be clobbered) (2026-11-03). */
-function castNumberConflict(id, numInput, typed) {
+ *  the PM leaves the box (not while typing, "1" on the way to "1A" must not be clobbered) (2026-11-03).
+ *  `where` = the castings of OTHER phases that have the name (2026-11-30); none = the clash is in this phase. */
+function castNumberConflict(id, numInput, typed, where = null) {
     const saved = String(currentCastings.find(c => c.id === id)?.casting_number || '');
     const leaving = document.activeElement !== numInput;
+    const place = where && where.length ? 'in ' + castPhasesText(where) : (currentPhasesEnabled ? 'in this phase' : 'on this job');
+    const rule = where && where.length ? ' ' + CAST_UNIQUE_RULE : '';
+    numInput.classList.remove('pp-cast-num-dup');
     numInput.classList.add('pp-cast-num-conflict');
-    numInput.title = `Cast number "${typed}" is already used on this job — it cannot be saved${saved ? `; still "${saved}"` : ''}.`;
+    numInput.title = `Cast "${typed}" is already used ${place} — it cannot be saved${saved ? `; still "${saved}"` : ''}.${rule}`;
     if (leaving) {
         numInput.value = saved;
         numInput.classList.remove('pp-cast-num-conflict'); numInput.removeAttribute('title');
         castNumConflictShown.delete(id);
-        showToast(`Cast number "${typed}" is already used on this job — kept "${saved}". Rename the other casting first.`, 'error', 6000);
+        showToast(where && where.length
+            ? `Cast "${typed}" is already used ${place} — kept "${saved}".${rule}`
+            : `Cast number "${typed}" is already used ${place} — kept "${saved}". Rename the other casting first.`, 'error', where && where.length ? 10000 : 6000);
+        refreshCastDupMarks();
     } else if (castNumConflictShown.get(id) !== typed) {
         castNumConflictShown.set(id, typed);
-        showToast(`Cast number "${typed}" is already used on this job — it will not save.`, 'error', 4000);
+        showToast(`Cast "${typed}" is already used ${place} — it will not save.${rule}`, 'error', where && where.length ? 8000 : 4000);
     }
 }
 const savesInFlight = new Set();   // promises of casting / inventory saves still talking to the database (a live reload waits for them)
@@ -2406,9 +2501,18 @@ async function handleSaveCastingNow(id) {
     if (!card) return;
     const numInput = card.querySelector('input[data-field="casting_number"]');
     const descInput = card.querySelector('input[data-field="description"]');
-    const num = numInput.value.trim();
+    let num = numInput.value.trim();
     const desc = descInput.value.trim();
     if (!num) return; // skip silently while empty; user is mid-edit
+    // A name another PHASE of the job has (2026-11-30): refused here, the database would take it.
+    const was = currentCastings.find(c => c.id === id);
+    const elsewhere = was && castNameKey(num) !== castNameKey(was.casting_number) ? castNameElsewhere(num, was.phase_id, id) : [];
+    if (elsewhere.length) {
+        castNumberConflict(id, numInput, num, elsewhere);
+        if (numInput.value.trim() === num) return;      // still in the box: nothing saves until the name is free
+        num = numInput.value.trim();                    // put back to the saved name: the description still saves
+        if (!num) return;
+    }
     try {
         const updated = await updateCasting(id, { casting_number: num, description: desc });
         if (updated) {
@@ -2417,6 +2521,7 @@ async function handleSaveCastingNow(id) {
         }
         numInput.classList.remove('pp-cast-num-conflict'); numInput.removeAttribute('title');
         castNumConflictShown.delete(id);
+        refreshCastDupMarks();
     } catch (err) {
         logger.error('[project-portal] save casting failed:', err);
         if (err.code === '23505') { castNumberConflict(id, numInput, num); return; }   // a number another casting already has
