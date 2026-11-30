@@ -131,11 +131,12 @@ import {
 import { renderCastingLayout, computeLayoutRects, parseDimension, tableBlockRects, CASTING_AREAS } from './casting-layout.js?v=20261112-1';
 import { attachLayoutDrag } from './casting-layout-drag.js?v=20261120-1';
 import { LAYOUT_DAYS_PREFIX, normLayoutDays, resolveLayoutDays, layoutDayRows, layoutDaysEmpty, layoutDaysCanon, castDayDates, layoutDayOf, layoutDaysSplit, layoutDaySide, placeKeys, inventoryPieceRows, inventoryRowsOfDay, batchDaysStamp, batchDaysPrinted } from '../../utils/layout-days.js?v=20261120-7';
-import { REPAIR_KIT_PREFIX, REPAIR_KIT_LABEL, normRepairKit, repairKitStates, repairKitAfterClick, repairKitAfterPrint, repairKitToStore } from '../../utils/repair-kit.js?v=20261125-rk2';
+import { REPAIR_KIT_PREFIX, REPAIR_KIT_LABEL, normRepairKit, repairKitStates, repairKitAfterClick, repairKitAfterPrint, repairKitToStore } from '../../utils/repair-kit.js?v=20261125-7';
 import { activateJigListTab } from './jig-list.js?v=20261124-2';
 import { CI_DEPENDENT, MS, CI_STATE, milestonesApply, AUTO_MILESTONES, PORTAL_MANUAL_MILESTONES, APPROVALS_TAB_ITEMS } from '../../config/milestones-config.js?v=20261119-1';
-import { SLUMP_TARGET_DEFAULTS, FINAL_BACKUP_PIG_REDUCTION_PCT, parsePigReduction, BT_IMPORT_META, btOverrides, btImportStamp, btStampDate, additiveAmount, batchTotalsRows, renderBatchTotals, clampSlumpTarget, formatSlumpLabel, renderSlumpGraphic, renderBatchTicketCard, BATCH_PRINT_CSS, leftOverTicket } from '../../services/batch-ticket-render.js?v=20261124-4';
+import { SLUMP_TARGET_DEFAULTS, FINAL_BACKUP_PIG_REDUCTION_PCT, parsePigReduction, BT_IMPORT_META, btOverrides, btImportStamp, btStampDate, additiveAmount, batchTotalsRows, renderBatchTotals, clampSlumpTarget, formatSlumpLabel, renderSlumpGraphic, renderBatchTicketCard, BATCH_PRINT_CSS, leftOverTicket } from '../../services/batch-ticket-render.js?v=20261125-1';
 import { finishingProductsHtml, faceSqFtOfInventory, loadFinishingDefs, initFinishingEditor } from '../../services/finishing-products.js?v=20261124-2';   // moved out 2026-10-30 so the weekly's week print shares the ticket code
+import { loadBatchRules, saveBatchRules, rulesSizing, rulesPigReduction, drawBatchRulesPanel, setBatchRulesStatus, updateBatchRulesFloat, loadBatchPresets, saveBatchPreset, deleteBatchPreset } from '../../services/batch-rules.js?v=20261125-5';   // job batching rules (2026-11-25)
 import { invHash as invHashShared, invFingerprintRows, invColourFingerprintRows, invTypeColourFingerprintRows, printRebase } from '../../services/inventory-marks.js?v=20261124-4';
 import { loadMilestonesForProject, saveMilestone, isMilestonesMigrationPending, loadLayoutConditions, loadLayoutConditionsForCastings, LAYOUT_CONDITION_PREFIX, layoutConditionNote, parseLayoutCondition, sideWords } from '../../services/milestones-service.js';
 import { loadJigListsForProject as loadJigListsForScrim, scrimForInventory, scrimForCastings } from '../../services/jig-list-service.js?v=20261124-2';
@@ -342,7 +343,7 @@ function invReviewListHtml() {
 // ---- Floating "changes to review" box on the Castings tab: there as soon as a field is marked, stays
 // put while scrolling, so the marks can be accepted or rejected without leaving the tab.
 // ---- Room for a floating box (2026-11-06): while any right-side box shows, the page content moves left to clear it ----
-const FLOAT_BOX_IDS = ['pp-clay-float', 'pp-inv-float', 'pp-bt-stale-float', 'pp-bt-casts-float'];
+const FLOAT_BOX_IDS = ['pp-clay-float', 'pp-inv-float', 'pp-bt-stale-float', 'pp-bt-casts-float', 'pp-bt-slump-float', 'pp-btr-float'];
 let floatShiftTimer = 0;
 function syncFloatShift() {
     const open = FLOAT_BOX_IDS.some(id => { const el = document.getElementById(id); return !!el && !el.hidden; });
@@ -2978,9 +2979,12 @@ async function activateOptimizerTab() {
         needsSave.hidden = false;
         noCastings.hidden = true;
         editor.hidden = true;
+        renderOptNotes();
         return;
     }
     needsSave.hidden = true;
+    renderOptNotes();                                   // at once, with what is known ...
+    loadOptPhaseNotes().then(() => renderOptNotes());   // ... and again with the phases' notes as stored
 
     if (currentCastings.length === 0) {
         try { currentCastings = await loadCastings(currentProjectNumber); } catch (e) { /* ignore */ }
@@ -4088,7 +4092,113 @@ async function loadAllPhasesForProject() {
     }
 }
 
+// ---------- Optimizer Hours: the Notes box per PHASE (2026-11-30) ----------
+// On a phased job the Notes box of this tab belongs to the phase on screen (user 2026-11-30: "i need the notes box to
+// be per phase"); a job without phases keeps its one box (projects.optimizer_notes). Stored without SQL in the shared
+// settings table: key "optimizer_notes:<phaseId>", value { text, project_number }; no row = empty. Test copies use
+// their own keys so a try never reaches a real job. What a phased job had in its one box before stays where it is
+// (projects.optimizer_notes) and shows under the phase box for as long as it holds text - nothing is moved or deleted.
+const OPT_PHASE_NOTES_PREFIX = (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || /\/Weekly-test\//i.test(location.pathname))
+    ? 'optimizer_notes_test:' : 'optimizer_notes:';
+let optPhaseNotes = new Map();          // phase id -> the text as stored
+let optPhaseNotesFor = null;            // the job the notes were read for (null = not read: the box stays closed to typing)
+let optPhaseNotesFailed = false;        // the last read failed
+const optPhaseNoteDraft = new Map();    // phase id -> { text, project } typed and not stored yet
+const optPhaseNoteTimers = new Map();   // phase id -> debounce handle
+
+function optPhaseNotesOn() { return !!(currentProjectNumber && currentPhasesEnabled && currentPhaseId && currentPhases.some(p => p.id === currentPhaseId)); }
+
+async function loadOptPhaseNotes() {
+    const pn = currentProjectNumber;
+    if (!pn || !currentPhasesEnabled || !currentPhases.length) return false;
+    try {
+        const got = await loadSettingRows(currentPhases.map(ph => OPT_PHASE_NOTES_PREFIX + ph.id), { strict: true });
+        if (currentProjectNumber !== pn) return false;
+        optPhaseNotes = new Map([...got].map(([k, v]) => [k.slice(OPT_PHASE_NOTES_PREFIX.length), String((v && v.text) || '')]));
+        optPhaseNotesFor = pn;
+        optPhaseNotesFailed = false;
+        return true;
+    } catch (e) {
+        logger.warn('[project-portal] the phase notes could not be read', e);
+        if (currentProjectNumber === pn) optPhaseNotesFailed = true;
+        return false;
+    }
+}
+
+/** Size a notes box to its text - now, and again once the tab has been laid out (a box measured while the panel is
+ *  still opening reads a height that is far too tall). */
+function optNotesGrow(el) {
+    const fit = () => { if (el.offsetParent !== null && el.clientWidth > 120) autoGrowTextarea(el); };
+    fit(); requestAnimationFrame(fit); setTimeout(fit, 350);
+}
+/** The Notes area of the Optimizer Hours tab: one box per job, or the phase's own box on a phased job. */
+function renderOptNotes() {
+    const phaseWrap = document.getElementById('pp-opt-phase-notes-wrap');
+    const ta = document.getElementById('pp-opt-phase-notes');
+    const jobWrap = document.getElementById('pp-opt-job-notes-wrap');
+    const jobTa = document.getElementById('pp-f-optimizer_notes');
+    const jobLabel = document.getElementById('pp-opt-job-notes-label');
+    if (!phaseWrap || !ta || !jobWrap || !jobTa || !jobLabel) return;
+    const on = optPhaseNotesOn();
+    phaseWrap.hidden = !on;
+    if (!on) {
+        jobWrap.hidden = false;
+        jobWrap.classList.remove('pp-opt-job-notes-old');
+        jobLabel.textContent = 'Notes';
+        optNotesGrow(jobTa);
+        return;
+    }
+    const pid = currentPhaseId;
+    const name = currentPhases.find(ph => ph.id === pid)?.phase_name || 'this phase';
+    document.getElementById('pp-opt-phase-notes-name').textContent = name;
+    const loaded = optPhaseNotesFor === currentProjectNumber;
+    ta.disabled = !loaded;
+    ta.placeholder = loaded ? `Notes for ${name} (hours / optimization)…`
+        : (optPhaseNotesFailed ? 'These notes could not be read just now. Open the tab again in a moment.' : 'Reading the notes…');
+    const want = optPhaseNoteDraft.has(pid) ? optPhaseNoteDraft.get(pid).text : (optPhaseNotes.get(pid) || '');
+    // never write over the box while it is being typed in for this same phase
+    if (ta.dataset.phaseId !== pid || document.activeElement !== ta) { if (ta.value !== want) ta.value = want; }
+    ta.dataset.phaseId = pid;
+    optNotesGrow(ta);
+    // what the job had in its one box before: kept in sight (and editable) until it is emptied
+    const keep = jobTa.value.trim() !== '' || document.activeElement === jobTa;
+    jobWrap.hidden = !keep;
+    jobWrap.classList.add('pp-opt-job-notes-old');
+    jobLabel.innerHTML = 'Earlier notes for the whole job <span class="pp-opt-phase-notes-sub">shown in every phase &middot; move what belongs to a phase into its box above</span>';
+    if (keep) optNotesGrow(jobTa);
+}
+
+function optPhaseNoteInput(ta) {
+    const pid = ta.dataset.phaseId;
+    if (!pid || ta.disabled) return;
+    autoGrowTextarea(ta);
+    optPhaseNoteDraft.set(pid, { text: ta.value, project: currentProjectNumber });
+    setProjectInfoStatus('saving');
+    if (optPhaseNoteTimers.has(pid)) clearTimeout(optPhaseNoteTimers.get(pid));
+    optPhaseNoteTimers.set(pid, setTimeout(() => saveOptPhaseNote(pid), 700));
+}
+
+/** Store what was typed for one phase (an emptied box = no row). The typing is kept if the save fails. */
+function saveOptPhaseNote(pid) {
+    if (optPhaseNoteTimers.has(pid)) { clearTimeout(optPhaseNoteTimers.get(pid)); optPhaseNoteTimers.delete(pid); }
+    const draft = optPhaseNoteDraft.get(pid);
+    if (!draft) return Promise.resolve();
+    const text = draft.text;
+    return trackSave((async () => {
+        try {
+            await setSettingRow(OPT_PHASE_NOTES_PREFIX + pid, text.trim() ? { text, project_number: draft.project || null } : null);
+            if (optPhaseNotesFor === draft.project) { if (text.trim()) optPhaseNotes.set(pid, text); else optPhaseNotes.delete(pid); }
+            if (optPhaseNoteDraft.get(pid) === draft) { optPhaseNoteDraft.delete(pid); setProjectInfoStatus('saved'); }
+        } catch (e) {
+            logger.error('[project-portal] phase notes not saved', e);
+            setProjectInfoStatus('error');
+            showToast('The phase notes could not be saved: ' + (e?.message || e) + '. They stay in the box - type again to retry.', 'error', 7000);
+        }
+    })());
+}
+
 function renderOptimizer() {
+    renderOptNotes();
     const mig = document.getElementById('pp-opt-migration'); if (mig) mig.hidden = !optScheduler || !isStagingTaskHoursMigrationPending();
     const sub = document.querySelector('[data-panel="optimizer"] .pp-opt-sub');
     if (sub) sub.textContent = optScheduler ? 'The days and tasks come from the Staging tab; enter the hours for each day here. The Plant Scheduler uses both.'
@@ -8293,6 +8403,7 @@ async function flushPendingSaves() {
         const row = document.querySelector(`.pp-inv-row[data-inventory-id="${itemId}"]`);
         if (row) saveInventoryItem(itemId, row.getAttribute('data-casting-id'));
     }
+    for (const pid of [...optPhaseNoteTimers.keys()]) saveOptPhaseNote(pid);
     if (savesInFlight.size) await Promise.allSettled([...savesInFlight]);
 }
 async function runLiveReload() {
@@ -11465,12 +11576,18 @@ function wireEvents() {
     // Tab-level notes textareas (Castings + Optimizer) live outside #pp-form,
     // so they need their own auto-save listener. Fields are still in FORM_FIELDS,
     // so populate/read pick them up.
-    document.querySelectorAll('.pp-tab-notes-textarea').forEach(el => {
+    document.querySelectorAll('.pp-tab-notes-textarea:not([data-own-save])').forEach(el => {
         el.addEventListener('input', () => {
             autoGrowTextarea(el);
             scheduleProjectInfoSave();
         });
     });
+    // Optimizer Hours, phased job: the Notes box of the phase on screen saves to its own row (2026-11-30)
+    const optPhaseTa = document.getElementById('pp-opt-phase-notes');
+    if (optPhaseTa) {
+        optPhaseTa.addEventListener('input', () => optPhaseNoteInput(optPhaseTa));
+        optPhaseTa.addEventListener('blur', () => { const pid = optPhaseTa.dataset.phaseId; if (pid && optPhaseNoteTimers.has(pid)) saveOptPhaseNote(pid); });
+    }
 
     // Castings: add
     document.getElementById('pp-cast-add-btn').addEventListener('click', handleAddCastingClick);
@@ -12127,6 +12244,150 @@ function scrimLineHtml(casting, day = null) {
 // Job = every casting of the job that has a batch ticket, added up (materials, finishing products, scrim); a casting
 // with no ticket yet is not guessed, it is named as not counted. A job with phases gets a Phase step in between,
 // because its castings repeat their numbers per phase. Kept while the job stays open; another job starts on Day.
+// ---- Job batching rules (2026-11-25): the job's own batch sizes, face thickness, back-up layers, pigment reduction,
+// back-up ADVA, Cowbay and aggregate, typed in the Job Batching panel at the top of this tab (services/batch-rules.js).
+// null = typical batching: everything below plans and prints exactly as it always has.
+let currentBatchRules = null;
+let batchRulesFor = null;            // project number the rules were read for
+let batchRulesSaveTimer = null;
+let currentBatchPresets = [];        // named sets of conditions (built-in + saved), shared by every job
+function btRules() { return batchRulesFor === currentProjectNumber ? currentBatchRules : null; }
+function btSizing() { return rulesSizing(btRules()); }
+/** The back-up pigment reduction a ticket is batched with: the job-wide value when the job sets one, else the ticket's own. */
+function btPigPct(ticket) { const job = rulesPigReduction(btRules()); return job != null ? job : parsePigReduction(ticket?.pigReduction); }
+async function ensureBatchRules(force = false) {
+    const pn = currentProjectNumber;
+    if (!pn || getSpecialBatching(pn)) { currentBatchRules = null; batchRulesFor = pn; return; }
+    if (batchRulesSaveTimer || (!force && batchRulesFor === pn)) return;   // a change of ours is still on its way to the database
+    try {
+        const [rules, presets] = await Promise.all([loadBatchRules(pn, { strict: true }), loadBatchPresets()]);
+        currentBatchPresets = presets;
+        if (pn !== currentProjectNumber || batchRulesSaveTimer) return;
+        currentBatchRules = rules; batchRulesFor = pn;
+    } catch (err) {
+        logger.error('[batch-rules] load failed', err);
+        if (pn === currentProjectNumber && batchRulesFor !== pn) showToast('The Job Batching settings could not be read just now. If this job has special batching, the tickets below are NOT right: reload the page before printing.', 'error', 15000);
+    }
+}
+function renderBatchRulesPanel(force = false) {
+    const slump = document.getElementById('pp-bt-slump-targets');
+    if (!slump) return;
+    let el = document.getElementById('pp-bt-rules');
+    if (!el) { el = document.createElement('div'); el.id = 'pp-bt-rules'; slump.insertAdjacentElement('afterend', el); }
+    el.hidden = false;
+    if (!force && el.contains(document.activeElement) && el.dataset.btrFor === String(currentProjectNumber)) return;   // someone is typing in it
+    el.dataset.btrFor = String(currentProjectNumber);
+    drawBatchRulesPanel(el, btRules(), handleBatchRulesChange, { presets: currentBatchPresets, onSavePreset: handleSaveBatchPreset, onDeletePreset: handleDeleteBatchPreset });
+}
+// Presets (2026-11-25): a named copy of the settings on screen, kept in one shared row, picked on any job.
+async function handleSaveBatchPreset(name, rules) {
+    try {
+        currentBatchPresets = await saveBatchPreset(name, rules);
+        showToast(`Preset "${name}" saved. Pick it under Job Batching on any job.`, 'success', 6000);
+    } catch (err) {
+        logger.error('[batch-rules] preset save failed', err);
+        showToast(`The preset "${name}" could not be saved. Try again.`, 'error', 10000);
+    }
+    renderBatchRulesPanel(true);
+    updateFloats();
+}
+async function handleDeleteBatchPreset(name) {
+    try {
+        currentBatchPresets = await deleteBatchPreset(name);
+        showToast(`Preset "${name}" deleted. Jobs that used it keep their settings.`, 'success', 6000);
+    } catch (err) {
+        logger.error('[batch-rules] preset delete failed', err);
+        showToast(`The preset "${name}" could not be deleted. Try again.`, 'error', 10000);
+    }
+    renderBatchRulesPanel(true);
+    updateFloats();
+}
+function handleBatchRulesChange(next) {
+    const pn = currentProjectNumber;
+    if (!pn) return;
+    currentBatchRules = next; batchRulesFor = pn;
+    renderBatchTickets();
+    renderBatchRulesPanel();   // the change may have come from the floating copy: the panel on the page follows
+    updateFloats();
+    btRulesStatus('Saving\u2026');
+    if (batchRulesSaveTimer) clearTimeout(batchRulesSaveTimer);
+    batchRulesSaveTimer = setTimeout(async () => {
+        batchRulesSaveTimer = null;
+        try {
+            await saveBatchRules(pn, next);
+            if (pn === currentProjectNumber) btRulesStatus('Saved');
+        } catch (err) {
+            logger.error('[batch-rules] save failed', err);
+            if (pn === currentProjectNumber) btRulesStatus('NOT saved', true);
+            showToast('The Job Batching change could not be saved. It shows here but will be gone after a reload.', 'error', 10000);
+        }
+    }, 500);
+    // Tickets already printed for this job were made with the old settings: say which castings.
+    if (msOn()) {
+        const printed = currentCastings.filter(c => { const r = msRow(c.id, 'Batching Sheets'); return r && (r.status === MS.GREEN || r.status === MS.ORANGE); }).map(c => c.casting_number || '?');
+        if (printed.length) showToast(`Job batching changed. Batch tickets were already printed for ${printed.length === 1 ? 'cast' : 'casts'} ${printed.slice(0, 12).join(', ')}${printed.length > 12 ? ' and more' : ''}: check them and print again where the batches changed.`, 'warning', 14000);
+    }
+}
+/** Saving / Saved, on the panel and on its floating copy. */
+function btRulesStatus(text, isError = false) {
+    for (const id of ['pp-bt-rules', 'pp-btr-float']) {
+        const el = document.getElementById(id);
+        if (el && !isError && el.querySelector('.pp-btr-bad')) continue;   // a red cell there is still waiting: its own note stays
+        setBatchRulesStatus(el, text, isError);
+    }
+}
+/** The Job Batching panel floats in the right column, under the out-of-date box and the Castings box, once the real
+ *  one has scrolled away above the header (2026-11-25). Stays while a cell in it has the cursor. */
+function updateRulesFloat() {
+    const panel = document.getElementById('pp-bt-rules');
+    const allowed = currentTab === 'batch-tickets' && !formViewHidden() && !!currentProjectNumber && !getSpecialBatching(currentProjectNumber)
+        && !!panel && !panel.hidden && batchRulesFor === currentProjectNumber;
+    const box = document.getElementById('pp-btr-float');
+    const show = allowed && (panel.getBoundingClientRect().bottom < headerBottom() + 4 || (!!box && !box.hidden && box.contains(document.activeElement)));
+    const above = [slumpFloatEl, castsFloatEl, staleFloatEl].find(el => el && !el.hidden);
+    updateBatchRulesFloat({
+        show, rules: show ? btRules() : null, presets: currentBatchPresets,
+        top: above ? above.getBoundingClientRect().bottom + 8 : msTopOffset() + 12,
+        onChange: handleBatchRulesChange
+    });
+    syncFloatShift();
+}
+
+// ---- Target Slump bubble (2026-11-25, user: "add the slump inputs as a bubble too") ----
+// The three project-wide slump targets float in the right column, under the Castings box and above the Job Batching
+// bubble, once the Target Slump panel has scrolled away. Same values, same saving (handleSlumpTargetInput).
+let slumpFloatEl = null;
+const SLUMP_FLOAT_FIELDS = [['face', 'Face Mix', 'pp-bt-slump-face'], ['firstBackUp', 'First Back Up', 'pp-bt-slump-first'], ['finalBackUp', 'FINAL Back Up', 'pp-bt-slump-final']];
+function updateSlumpFloat() {
+    const panel = document.getElementById('pp-bt-slump-targets');
+    const allowed = currentTab === 'batch-tickets' && !formViewHidden() && !!panel && !panel.hidden;
+    const typing = !!slumpFloatEl && !slumpFloatEl.hidden && slumpFloatEl.contains(document.activeElement);
+    const show = allowed && (panel.getBoundingClientRect().bottom < headerBottom() + 4 || typing);
+    if (!show) { if (slumpFloatEl) slumpFloatEl.hidden = true; syncFloatShift(); return; }
+    if (!slumpFloatEl) {
+        slumpFloatEl = document.createElement('div');
+        slumpFloatEl.id = 'pp-bt-slump-float';
+        slumpFloatEl.className = 'pp-bt-slump-targets pp-bt-slump-float';
+        slumpFloatEl.innerHTML = `<div class="pp-bt-slump-targets-head"><span class="pp-bt-slump-targets-title">Target Slump</span><span class="pp-bt-slump-targets-sub">project-wide · inches of spread</span></div>
+            <div class="pp-bt-slump-targets-fields">${SLUMP_FLOAT_FIELDS.map(([key, label]) =>
+                `<label class="pp-bt-slump-target"><span class="pp-bt-slump-target-label">${label}</span><span class="pp-bt-slump-target-input"><input type="number" data-slump-key="${key}" min="1" max="10" step="0.25" placeholder="5"><span class="pp-bt-slump-unit">&Prime;</span></span></label>`).join('')}</div>`;
+        document.body.appendChild(slumpFloatEl);
+        slumpFloatEl.addEventListener('input', (e) => {
+            const t = e.target.closest('[data-slump-key]');
+            if (!t) return;
+            const field = SLUMP_FLOAT_FIELDS.find(f => f[0] === t.dataset.slumpKey);
+            const twin = field && document.getElementById(field[2]);
+            if (twin) twin.value = t.value;   // the cell on the page shows the same typing
+            handleSlumpTargetInput(t.dataset.slumpKey, t.value);
+        });
+    }
+    if (!typing) for (const input of slumpFloatEl.querySelectorAll('[data-slump-key]')) input.value = currentSlumpTargets[input.dataset.slumpKey];
+    const above = [castsFloatEl, staleFloatEl].find(el => el && !el.hidden);
+    slumpFloatEl.style.top = Math.round(above ? above.getBoundingClientRect().bottom + 8 : msTopOffset() + 12) + 'px';
+    slumpFloatEl.hidden = false;
+    syncFloatShift();
+}
+
 let btTotalsScope = 'day';
 const btPhased = () => !!currentPhasesEnabled && currentPhases.length > 1;
 function btTotalsScopeNow() {
@@ -12177,7 +12438,8 @@ function btTotalsPanelHtml(casting) {
 }
 async function activateBatchTicketsTab() {
     if (currentProjectNumber) syncCastDatesWithWeekly();   // runs alongside; redraws when the weekly answers
-    await Promise.all([ensureJigListsForScrim(), loadFinishingDefs()]);
+    await Promise.all([ensureJigListsForScrim(), loadFinishingDefs(), ensureBatchRules(true)]);   // the job's rules are read again on every visit
+    { const rulesEl = document.getElementById('pp-bt-rules'); if (rulesEl) rulesEl.hidden = true; }   // shown on the success path only
     const needsSave    = document.getElementById('pp-bt-needs-save');
     const needsCL      = document.getElementById('pp-bt-needs-color-log');
     const noCastings   = document.getElementById('pp-bt-no-castings');
@@ -12267,6 +12529,7 @@ async function activateBatchTicketsTab() {
         if (fFinal) fFinal.value = currentSlumpTargets.finalBackUp;
         slumpPanel.hidden = false;
     }
+    renderBatchRulesPanel();
 
     renderBatchTickets();
 }
@@ -12393,7 +12656,7 @@ function btPlanSignature(casting, ticket, cuFt, faceSqFt) {
     const activeLog = getActiveBatchColorLog(casting, ticket);
     const sandLbs = getColorLogSandLbs(activeLog);
     if (!sandLbs) return 'none';
-    const plan = buildBatchPlan({
+    const plan = buildBatchPlan({ sizing: btSizing(),
         totalCuFt,
         faceSqFt: parseFloat(faceSqFt) || 0,
         cuFtPer250: parseFloat(ticket.cuFtPer250) || 4.28,
@@ -12427,6 +12690,7 @@ function btReprintCheck(castingId) {
     return seen ? 'same' : 'none';
 }
 async function ensureBatchTicketsLoaded() {
+    await ensureBatchRules();   // whoever compares or prints tickets plans them with the job's own batching rules
     if (batchTicketsLoadedFor === currentProjectNumber) return;
     const map = await loadBatchTicketsForCastings(currentCastings.map(c => c.id));
     batchTickets.clear();
@@ -12536,7 +12800,7 @@ function updateCastsFloat() {
     castsFloatEl.hidden = false;
     syncFloatShift();
 }
-function updateFloats() { updateStaleFloat(); updateCastsFloat(); updateMsFloat(); }
+function updateFloats() { updateStaleFloat(); updateCastsFloat(); updateMsFloat(); updateSlumpFloat(); updateRulesFloat(); }
 
 /** Where the inline warning sits on screen (and what it says), or null when none is showing. */
 function formViewHidden() { const fv = document.getElementById('pp-form-view'); return !fv || fv.hidden; }
@@ -12731,13 +12995,13 @@ function renderBatchTicketBody(casting, ticket, multi = false) {
                 <div class="pp-bt-field pp-bt-pigreduce">
                     <label class="pp-bt-field-label">Back Up Pigment Reduction (%)</label>
                     <div class="pp-bt-pigreduce-row">
-                        <input type="number" step="1" min="0" max="100" class="pp-bt-input pp-bt-pigreduce-input" data-bt-field="pigReduction" value="${escapeAttr(ticket.pigReduction)}" placeholder="50">
+                        <input type="number" step="1" min="0" max="100" class="pp-bt-input pp-bt-pigreduce-input" data-bt-field="pigReduction" value="${escapeAttr(rulesPigReduction(btRules()) != null ? String(rulesPigReduction(btRules())) : ticket.pigReduction)}" placeholder="50"${rulesPigReduction(btRules()) != null ? ' disabled title="Set for the whole job under Job Batching, at the top of this tab"' : ''}>
                         <label class="pp-bt-checkbox">
                             <input type="checkbox" data-bt-field="pigReduceFirstBackup"${ticket.pigReduceFirstBackup ? ' checked' : ''}>
                             Also reduce First Back Up
                         </label>
                     </div>
-                    <span class="pp-bt-field-hint">Always applied to FINAL Back Up. Check the box to also reduce First Back Up.</span>
+                    <span class="pp-bt-field-hint">${rulesPigReduction(btRules()) != null ? '<strong>Set for the whole job under Job Batching</strong> (top of this tab). ' : ''}Always applied to FINAL Back Up. Check the box to also reduce First Back Up.</span>
                 </div>
                 <details class="pp-bt-advanced"${(ticket.omitAggFinalBackup || ticket.omitFibersFace || ticket.cowbayFinalBackup) ? ' open' : ''}>
                     <summary>Direct Cast Options</summary>
@@ -12807,7 +13071,7 @@ function renderBatchPreview(casting, ticket) {
         return `<div class="pp-bt-no-color-log">No sand weight in this project's color log base ingredients. Add a sand entry to the color log to enable scaling.</div>`;
     }
 
-    const plan = buildBatchPlan({
+    const plan = buildBatchPlan({ sizing: btSizing(),
         totalCuFt,
         faceSqFt: parseFloat(ticket.faceSqFt) || 0,
         cuFtPer250: parseFloat(ticket.cuFtPer250) || 4.28,
@@ -12850,7 +13114,7 @@ function buildBatchTotalsEntries(casting, day = null) {
         const log = getActiveBatchColorLog(casting, t);
         const sandLbs = getColorLogSandLbs(log);
         if (!sandLbs) continue;
-        const plan = buildBatchPlan({
+        const plan = buildBatchPlan({ sizing: btSizing(),
             totalCuFt,
             faceSqFt: parseFloat(t.faceSqFt) || 0,
             cuFtPer250: parseFloat(t.cuFtPer250) || 4.28,
@@ -12862,11 +13126,12 @@ function buildBatchTotalsEntries(casting, day = null) {
         entries.push({
             plan,
             log,
-            pigReductionPct: parsePigReduction(t.pigReduction),
+            pigReductionPct: btPigPct(t),
             reduceFirstBackup: !!t.pigReduceFirstBackup,
             omitAggFinalBackup: !!t.omitAggFinalBackup,
             omitFibersFace: !!t.omitFibersFace,
-            cowbayFinalBackup: !!t.cowbayFinalBackup
+            cowbayFinalBackup: !!t.cowbayFinalBackup,
+            rules: btRules()
         });
     }
     return entries;
@@ -12874,10 +13139,10 @@ function buildBatchTotalsEntries(casting, day = null) {
 
 function renderBatchSectionHeader(plan) {
     const { summary } = plan;
-    const parts = [];
-    if (summary.count250) parts.push(`${summary.count250} × 250 lb`);
-    if (summary.count150) parts.push(`${summary.count150} × 150 lb`);
-    if (summary.count100) parts.push(`${summary.count100} × 100 lb`);
+    // every batch size in the plan, largest first (a job's own sizes included, 2026-11-25)
+    const bySize = new Map();
+    for (const b of plan.batches) bySize.set(b.batchSandLbs, (bySize.get(b.batchSandLbs) || 0) + 1);
+    const parts = [...bySize].sort((a, b) => b[0] - a[0]).map(([lbs, n]) => `${n} × ${lbs} lb`);
     return `
         <div class="pp-bt-section-header">
             <span class="pp-bt-section-header-title">Generated Batches</span>
@@ -12945,7 +13210,7 @@ function renderBatchTicketCards(casting, ticket, plan) {
     const castNumber = btCastLabel(casting, ticket);
     const castDate = btCastDate(casting, ticket);
 
-    const pigReductionPct = parsePigReduction(ticket.pigReduction);
+    const pigReductionPct = btPigPct(ticket);
     const reduceFirstBackup = !!ticket.pigReduceFirstBackup;
     const omitAggFinalBackup = !!ticket.omitAggFinalBackup;
     const omitFibersFace = !!ticket.omitFibersFace;
@@ -12969,7 +13234,7 @@ function renderBatchTicketCards(casting, ticket, plan) {
             omitFibersFace,
             cowbayFinalBackup,
             // Project-wide slump target for this batch's type (in inches).
-            targetSlump: clampSlumpTarget(currentSlumpTargets[b.type])
+            rules: btRules(), targetSlump: clampSlumpTarget(currentSlumpTargets[b.type])
         })
     ).join('');
 }
@@ -13146,7 +13411,7 @@ function handleBatchFieldInput(castingId, field, value) {
         const activeLog = getActiveBatchColorLog(casting, ticket);
         const sandLbs = getColorLogSandLbs(activeLog);
         if (sandLbs && btOverrides(ticket).length) {
-            const newPlan = buildBatchPlan({
+            const newPlan = buildBatchPlan({ sizing: btSizing(),
                 totalCuFt: parseFloat(ticket.cuFt) || 0,
                 faceSqFt: parseFloat(ticket.faceSqFt) || 0,
                 cuFtPer250: parseFloat(ticket.cuFtPer250) || 4.28,
@@ -13176,7 +13441,7 @@ function handleBatchAssignChange(castingId, idx, type) {
     const activeLog = getActiveBatchColorLog(casting, ticket);
     const sandLbs = getColorLogSandLbs(activeLog);
     if (!sandLbs) return;
-    const plan = buildBatchPlan({
+    const plan = buildBatchPlan({ sizing: btSizing(),
         totalCuFt: parseFloat(ticket.cuFt) || 0,
         faceSqFt: parseFloat(ticket.faceSqFt) || 0,
         cuFtPer250: parseFloat(ticket.cuFtPer250) || 4.28,
@@ -13998,6 +14263,8 @@ async function handleDeleteProjectPhase(phaseId) {
     if (!window.confirm(`Delete "${phase.phase_name}"?`)) return;
     try {
         await deletePhase(phaseId);
+        setSettingRow(OPT_PHASE_NOTES_PREFIX + phaseId, null).catch(() => { /* the row is read by nothing else */ });
+        optPhaseNotes.delete(phaseId); optPhaseNoteDraft.delete(phaseId);
         currentPhases = currentPhases.filter(p => p.id !== phaseId);
         if (currentPhaseId === phaseId) {
             currentPhaseId = null;
@@ -16568,7 +16835,7 @@ function btPrintable(castingId) {
         const activeLog = getActiveBatchColorLog(casting, ticket);
         const sandLbs = getColorLogSandLbs(activeLog);
         if (!sandLbs) continue;
-        const plan = buildBatchPlan({
+        const plan = buildBatchPlan({ sizing: btSizing(),
             totalCuFt: parseFloat(ticket.cuFt) || 0,
             faceSqFt: parseFloat(ticket.faceSqFt) || 0,
             cuFtPer250: parseFloat(ticket.cuFtPer250) || 4.28,
@@ -16616,7 +16883,7 @@ function handlePrintBatchTicketsNow(castingId, days = null) {
         // these, renderBatchTicketCard() falls back to its defaults and the
         // printed tickets show un-reduced pigment values even though the on-screen
         // preview applies the reduction.
-        const pigReductionPct = parsePigReduction(ticket.pigReduction);
+        const pigReductionPct = btPigPct(ticket);
         const reduceFirstBackup = !!ticket.pigReduceFirstBackup;
         const omitAggFinalBackup = !!ticket.omitAggFinalBackup;
         const omitFibersFace = !!ticket.omitFibersFace;
@@ -16645,7 +16912,7 @@ function handlePrintBatchTicketsNow(castingId, days = null) {
                 cowbayFinalBackup,
                 // Project-wide slump target for this batch's type — mirror the on-screen
                 // preview (renderBatchTicketCards) so print isn't stuck on the 5" default.
-                targetSlump: clampSlumpTarget(currentSlumpTargets[b.type])
+                rules: btRules(), targetSlump: clampSlumpTarget(currentSlumpTargets[b.type])
             })}
         </div>
     `).join('');

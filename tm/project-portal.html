@@ -98,7 +98,7 @@
     <link rel="stylesheet" href="src/styles/variables.css">
     <link rel="stylesheet" href="src/styles/base.css">
     <link rel="stylesheet" href="src/styles/buttons.css">
-    <link rel="stylesheet" href="src/styles/project-portal.css?v=20261125-rk1">
+    <link rel="stylesheet" href="src/styles/project-portal.css?v=20261130-pn1">
 
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
 </head>
@@ -958,8 +958,15 @@
                             </div>
 
                             <div class="pp-tab-notes" id="pp-optimizer-notes-wrap">
-                                <label class="pp-tab-notes-label" for="pp-f-optimizer_notes">Notes</label>
-                                <textarea id="pp-f-optimizer_notes" class="pp-tab-notes-textarea" placeholder="Notes for hours / optimization…"></textarea>
+                                <!-- Phased job: the Notes box belongs to the phase on screen (2026-11-30); see renderOptNotes() -->
+                                <div id="pp-opt-phase-notes-wrap" class="pp-opt-phase-notes" hidden>
+                                    <label class="pp-tab-notes-label" for="pp-opt-phase-notes">Notes &mdash; <span id="pp-opt-phase-notes-name" class="pp-opt-phase-notes-name"></span> <span class="pp-opt-phase-notes-sub">this phase only</span></label>
+                                    <textarea id="pp-opt-phase-notes" class="pp-tab-notes-textarea" data-own-save="1" placeholder="Notes for this phase…"></textarea>
+                                </div>
+                                <div id="pp-opt-job-notes-wrap">
+                                    <label class="pp-tab-notes-label" for="pp-f-optimizer_notes" id="pp-opt-job-notes-label">Notes</label>
+                                    <textarea id="pp-f-optimizer_notes" class="pp-tab-notes-textarea" placeholder="Notes for hours / optimization…"></textarea>
+                                </div>
                             </div>
 
                             <!-- Empty state: project not saved yet -->
@@ -1392,7 +1399,7 @@
         <div id="pp-toast" class="pp-toast" hidden></div>
     </div>
 
-    <script type="module" src="src/pages/project-portal/project-portal-page.js?v=20261125-rk2"></script>
+    <script type="module" src="src/pages/project-portal/project-portal-page.js?v=20261130-pn1"></script>
     <script type="module" src="src/utils/auto-update.js?v=20261023-1"></script>
 </body>
 </html>
