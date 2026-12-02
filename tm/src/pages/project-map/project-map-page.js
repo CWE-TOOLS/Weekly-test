@@ -697,6 +697,14 @@ function revByWeek() {
     return weeks;
 }
 const netOf = (t) => (t.fab + t.ship) * REVENUE_PER_HOUR;
+/** The weeks a month has by the Wednesday rule (= its Wednesdays, 4 or 5): the monthly target is split evenly over
+ *  them, so the week targets always add up to the month's (user 2026-12-02: "split the monthly target over the weeks"). */
+function revWeeksInMonth(ym) {
+    const [y, m] = ym.split('-').map(Number);
+    let n = 0;
+    for (const d = new Date(Date.UTC(y, m - 1, 1)); d.getUTCMonth() === m - 1; d.setUTCDate(d.getUTCDate() + 1)) if (d.getUTCDay() === 3) n += 1;
+    return n || 4;
+}
 /** Per-month totals (Wednesday rule) from the per-week map. */
 function revByMonth(weeks) {
     const months = new Map();
@@ -725,14 +733,17 @@ function renderRevenueStrip() {
     const weeks = revByWeek(), months = revByMonth(weeks);
     const empty = { fab: 0, ship: 0 };
     const parts = [];
+    const target = S.revTarget || 400000;
     for (let m = mondayOf(spec.start); m <= spec.end; m = addDays(m, 7)) {
         const w = weeks.get(m) || { d: empty, l: empty };
-        parts.push(`<span class="pm-rev-wk" title="${escapeHtml(revTitle(`Week of ${fmtShort(m)} – ${fmtShort(addDays(m, 5))}`, w.d, w.l))}">Wk ${fmtShort(m)} <b>${money0(netOf(w.d))}</b>${deltaHtml(netOf(w.d) - netOf(w.l))}</span>`);
+        // the week's share of its month's target (2026-12-02)
+        const wym = revMonthOf(m), wn = revWeeksInMonth(wym), wTarget = target / wn, wPct = Math.round(netOf(w.d) / wTarget * 100);
+        const wTip = `\nWeek target ${money0(wTarget)} = the ${monthName(wym)} target ${money0(target)} ÷ its ${wn} weeks`;
+        parts.push(`<span class="pm-rev-wk" title="${escapeHtml(revTitle(`Week of ${fmtShort(m)} – ${fmtShort(addDays(m, 5))}`, w.d, w.l) + wTip)}">Wk ${fmtShort(m)} <b>${money0(netOf(w.d))}</b>${deltaHtml(netOf(w.d) - netOf(w.l))} <span class="${wPct >= 100 ? 'pm-rev-pct-ok' : 'pm-rev-pct-low'}" title="${escapeHtml(`Net ÷ week target ${money0(wTarget)} (the ${monthName(wym)} target ${money0(target)} ÷ its ${wn} weeks)`)}">${wPct}% of ${money0(wTarget)}</span></span>`);
     }
     const inView = new Set();
     for (let m = mondayOf(spec.start); m <= spec.end; m = addDays(m, 7)) inView.add(revMonthOf(m));
     const shown = [...months.keys()].filter(ym => inView.has(ym) || Math.abs(netOf(months.get(ym).d) - netOf(months.get(ym).l)) >= 0.5).sort();
-    const target = S.revTarget || 400000;
     const out = [], into = [];
     for (const ym of shown) {
         const t = months.get(ym);
