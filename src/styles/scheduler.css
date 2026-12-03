@@ -352,3 +352,11 @@ body.sc-selecting .sc-grid td.sc-cell.sc-has { cursor: cell; }
 .sc-grid td.sc-cell.sc-past { cursor: default; background-image: repeating-linear-gradient(135deg, rgba(0,0,0,.05) 0 3px, transparent 3px 7px); }
 .sc-grid td.sc-cell.sc-past .sc-task, .sc-grid td.sc-cell.sc-past .sc-h { color: #4b5563; }
 .sc-ed-past { background: #f3f4f6; border-color: #9ca3af; color: #374151; }
+
+/* follow the Google Sheet Optimizers (2026-12-03) */
+.sc-mirror-chip { margin-left: 8px; padding: 3px 10px; font-size: 12px; font-weight: 700; color: #065f46; background: #d1fae5; border: 1px solid #6ee7b7; border-radius: 999px; cursor: pointer; vertical-align: middle; }
+.sc-mirror-chip.sc-mirror-bad { color: #991b1b; background: #fee2e2; border-color: #fca5a5; }
+.sc-mirror-set { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 6px 0; }
+.sc-mirror-set input[type=date] { padding: 4px 6px; border: 1px solid #cbd5e1; border-radius: 6px; }
+.sc-ed-mirror { background: #ecfdf5; border-color: #6ee7b7; color: #065f46; }
+@media print { .sc-mirror-chip { display: none; } }

@@ -19,11 +19,12 @@ import {
 } from '../../services/schedule-service.js?v=20261103-1';
 import {
     DEPARTMENTS, DEPT_KEYS, TASKS, tasksForDept, teamAccepts, taskForPhase, SETTINGS_DEFAULTS, REVENUE_PER_HOUR, SCHEDULABLE_STATUSES, TEAM_DAY_LIMITS, teamOfDepartment, DEFAULT_CREW
-} from '../../config/scheduler-config.js?v=20261027-1';
+} from '../../config/scheduler-config.js?v=20261203-4';
 import { logger } from '../../utils/logger.js';
 import { getWeeklySource, setWeeklySource, resetWeeklySourceMemo, SOURCE_SCHEDULER, sourceLabel } from '../../services/weekly-source-service.js';
 import { fetchForProject as fetchStagingNotes, fetchForProjects as fetchStagingForProjects, upsertOne as saveStagingNote } from '../../services/task-descriptions-service.js?v=20261022-2';
 import '../../utils/number-wheel-guard.js';   // the mouse wheel must not change a focused hour box (user 2026-11-03)
+import { MIRROR_KEY, mirrorFromSettings, runSheetMirror } from '../../services/sheet-mirror-service.js?v=20261203-5';
 
 // ---------------------------------------------------------------------------
 // state
@@ -49,6 +50,8 @@ const S = {
     staging: new Map(),           // project_number -> Map("cast|weeklyDept|day" -> { description }) from the portal's Staging tab
     pinned: new Set(),            // castings shown even without rows in the window
     busy: false,
+    mirror: mirrorFromSettings(null),   // follow the Google Sheet Optimizers inside a date window (user 2026-12-03)
+    mirrorReport: null,           // what the last check found
     cascade: false                // moving a task also moves every later task of that casting by the same working days
 };
 const $ = (id) => document.getElementById(id);
@@ -913,6 +916,7 @@ function openEditor(td) {
     const past = isPast(date);
     let html = `<h4>${rows.length ? (past ? 'Task (already happened)' : 'Task mover') : 'Add a day'}</h4><div class="sc-sub">${esc(projectLabel(c.project_number))} — ${esc(castingLabel(c))} · ${esc(shortDay(date))} · ${esc(DEPARTMENTS.find(d => d.key === dept)?.label || dept)}</div>`;
     if (past) html += `<div class="sc-ed-alert sc-ed-past">&#128274; This day has passed. ${rows.length ? 'Its task and hours are locked — it can no longer be moved, changed or removed.' : 'Nothing can be added to a day that has passed.'} Only today and later days can be adjusted.</div>`;
+    else if (mirrorCovers(date)) html += '<div class="sc-ed-alert sc-ed-mirror">&#8635; This day follows the Google Sheet Optimizer. Change it on the sheet &mdash; a change made here is replaced by the sheet within a couple of minutes.</div>';
     else if (holiday) html += '<div class="sc-ed-alert">Holiday — nothing can be scheduled on this day. Change the holiday list in Settings if that is wrong.</div>';
     else if (weekend && !weekendAllowed) html += `<div class="sc-ed-alert">Weekend. Work is only scheduled here if someone allows it.<br><button type="button" class="btn-secondary" id="sc-ed-allow">Allow this weekend day for this casting</button></div>`;
     for (const r of rows) {
@@ -1772,6 +1776,10 @@ function openSettings() {
     const note = $('sc-source-note');
     if (note) note.textContent = `Now: ${sourceLabel(S.weeklySource)}.`;
     $('sc-holidays').value = (S.settings.holidays || []).join('\n');
+    $('sc-mirror-on').checked = !!S.mirror.on;
+    $('sc-mirror-from').value = S.mirror.from || mirrorDefaultWindow().from;
+    $('sc-mirror-to').value = S.mirror.to || mirrorDefaultWindow().to;
+    $('sc-mirror-note').textContent = mirrorStatusText();
     const box = $('sc-crew');
     if (box) box.innerHTML = DEPARTMENTS.map(d => { const c = crewOf(d.key); return `<div class="sc-crew-row"><span class="sc-crew-team">${d.label}</span><input data-crew-leader="${d.key}" value="${esc(c.leader)}" placeholder="leader"><input data-crew-people="${d.key}" value="${esc(c.people.join(', '))}" placeholder="people, comma separated"></div>`; }).join('');
     $('sc-settings').hidden = false;
@@ -1788,10 +1796,15 @@ async function saveSettings() {
             : 'Switch the weekly board back to the Google Sheet Optimizers?\n\nEvery open weekly reloads from the sheet within seconds.';
         if (!window.confirm(msg)) return;
     }
+    const mirror = { on: $('sc-mirror-on').checked, from: $('sc-mirror-from').value, to: $('sc-mirror-to').value, every: S.mirror.every || 120 };
+    if (mirror.on && !(mirror.from && mirror.to && mirror.from <= mirror.to)) { toast('Pick the first and the last day that should follow the sheet.', 'error'); return; }
+    const mirrorChanged = mirror.on !== !!S.mirror.on || (mirror.on && (mirror.from !== S.mirror.from || mirror.to !== S.mirror.to));
+    if (mirrorChanged && mirror.on && !window.confirm(`Make the Plant Scheduler follow the Google Sheet Optimizers from ${shortDay(mirror.from)} to ${shortDay(mirror.to)}?\n\nEvery couple of minutes the scheduler's days in that range are made identical to the sheets. Anything scheduled or changed by hand in that range is replaced by what the sheets say. Days outside the range are not touched.`)) return;
     setBusy(true);
     try {
         await saveScheduleSetting('holidays', holidays);
         await saveScheduleSetting('crew', crew);
+        if (mirrorChanged) { await saveScheduleSetting(MIRROR_KEY, { ...mirror, at: new Date().toISOString() }); S.mirror = mirrorFromSettings({ [MIRROR_KEY]: mirror }); S.mirrorReport = null; startMirror(); }
         S.settings.holidays = holidays;
         S.settings.crew = crew;
         if (sourceChanged) { await setWeeklySource(pickedSource); resetWeeklySourceMemo(); await refreshSourceBadge(); }
@@ -1800,6 +1813,67 @@ async function saveSettings() {
         toast(sourceChanged ? `Saved. The weekly board now reads the ${sourceLabel(pickedSource)}.` : 'Settings saved for everyone.');
     } catch (err) { toast('Could not save settings: ' + (err.message || err), 'error'); }
     finally { setBusy(false); }
+}
+
+// ---------------------------------------------------------------------------
+// follow the Google Sheet Optimizers (user 2026-12-03): while the plant still plans on the sheets, the days inside the
+// chosen range are made identical to the sheets every couple of minutes — by whichever scheduler page is open.
+// ---------------------------------------------------------------------------
+let mirrorTimer = null;
+function mirrorCovers(iso) { return !!(S.mirror.on && iso && iso >= S.mirror.from && iso <= S.mirror.to); }
+/** This month and the next, in the scheduler's own month rule (weeks whose Wednesday falls in the month). */
+function mirrorDefaultWindow() {
+    const first = firstOfMonth(todayIso());
+    let w = first; while (dow(w) !== 3) w = addDays(w, 1);
+    return { from: addDays(w, -2), to: monthWindowEnd(addMonths(first, 1)) };
+}
+const clock = (d) => d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+function mirrorStatusText() {
+    if (!S.mirror.on) return 'Off — the scheduler is changed by hand only.';
+    const r = S.mirrorReport;
+    const range = `${shortDay(S.mirror.from)} – ${shortDay(S.mirror.to)}`;
+    if (!r) return `On for ${range}. First check is running…`;
+    if (r.error) return `On for ${range}. The check at ${clock(r.at)} could not read the sheets (${r.error}) — nothing was changed; it tries again by itself.`;
+    const skipped = r.skipped.length ? ` Not carried over: ${r.skipped.map(s => `${s.label} (${s.n} task${s.n === 1 ? '' : 's'})`).join('; ')}.` : '';
+    if (r.held) return `On for ${range}. HELD at ${clock(r.at)}: the sheets would remove ${r.diff.remove} of the ${r.diff.existing} scheduled tasks in this range. If that is right, click "Match now".${skipped}`;
+    return `On for ${range}. Checked ${clock(r.at)}: ${r.sheetRows} tasks, ${fmtH(r.hours)} h — identical to the sheets.${skipped}`;
+}
+function updateMirrorChip() {
+    const el = $('sc-mirror');
+    if (!el) return;
+    el.hidden = !S.mirror.on;
+    if (!S.mirror.on) return;
+    const r = S.mirrorReport;
+    const bad = r && (r.error || r.held);
+    el.classList.toggle('sc-mirror-bad', !!bad);
+    el.textContent = !r ? '\u21bb Follows the sheet · checking…' : r.error ? '\u26a0 Sheet not read · ' + clock(r.at) : r.held ? '\u26a0 Big sheet change held · ' + clock(r.at) : `\u21bb Follows the sheet · checked ${clock(r.at)}${r.skipped.length ? ' · ' + r.skipped.reduce((n, s) => n + s.n, 0) + ' not carried over' : ''}`;
+    el.title = mirrorStatusText() + '\n\nClick for Settings.';
+}
+async function mirrorTick({ force = false } = {}) {
+    if (!S.mirror.on || isScheduleMigrationPending()) return null;
+    if (!force && (S.busy || editorCtx)) return null;   // never under someone's hands — the next check catches up
+    const r = await runSheetMirror({ from: S.mirror.from, to: S.mirror.to }, { force, savedOrders: S.sheetOrder });
+    if (!r || r.busy) return r;
+    S.mirrorReport = r;
+    updateMirrorChip();
+    if (!r.ok || r.held) return r;
+    const changed = r.inserted + r.updated + r.removed;
+    if (r.ordersChanged.length) for (const k of r.ordersChanged) S.sheetOrder[k] = r.orders[k];
+    if (changed || r.ordersChanged.length) {
+        try {
+            if (changed) await loadBase();   // a job the sheet just brought in may not be loaded yet
+            if (!editorCtx) { await loadRows(); render(); }
+            if (changed) toast(`Matched to the sheet: ${[r.inserted && `${r.inserted} added`, r.updated && `${r.updated} changed`, r.removed && `${r.removed} removed`].filter(Boolean).join(', ')}`, 'info');
+        } catch (err) { logger.warn('[scheduler] reload after the sheet match failed', err); }
+    }
+    return r;
+}
+function startMirror() {
+    if (mirrorTimer) { clearInterval(mirrorTimer); mirrorTimer = null; }
+    updateMirrorChip();
+    if (!S.mirror.on) return;
+    mirrorTick().catch(() => {});
+    mirrorTimer = setInterval(() => { mirrorTick().catch(() => {}); }, (S.mirror.every || 120) * 1000);
 }
 
 // ---------------------------------------------------------------------------
@@ -1928,6 +2002,13 @@ function wire() {
         else if (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey)) { e.preventDefault(); redo(); }
     });
     $('sc-settings-save').addEventListener('click', saveSettings);
+    $('sc-mirror-now').addEventListener('click', async () => {
+        if (!S.mirror.on) { toast('Tick "Follow the Google Sheet Optimizers" and Save first.', 'error'); return; }
+        $('sc-mirror-note').textContent = 'Matching to the sheets…';
+        await mirrorTick({ force: true });
+        $('sc-mirror-note').textContent = mirrorStatusText();
+    });
+    $('sc-mirror').addEventListener('click', openSettings);
     $('sc-settings').addEventListener('click', (e) => { if (e.target.closest('[data-close]') || e.target === $('sc-settings')) $('sc-settings').hidden = true; });
     $('sc-print').addEventListener('click', () => window.print());
 
@@ -2002,7 +2083,8 @@ function wire() {
         if (tables.has('task_descriptions')) { try { S.staging = await fetchStagingForProjects(S.projects.map(p => p.project_number)); } catch (err) { logger.warn('[scheduler] staging reload failed', err); } }
         if (tables.has('plant_schedule_settings')) {
             resetWeeklySourceMemo(); refreshSourceBadge().catch(() => {});
-            try { const saved = await loadScheduleSettings(); S.ready = readyFromSettings(saved); S.schedulerJobs = schedulerJobsFromSettings(saved); S.sheetOrder = sheetOrderFrom(saved); if (Number(saved.target) > 0) S.settings.target = Number(saved.target); if (saved.costs) S.settings.costs = saved.costs; }
+            try { const saved = await loadScheduleSettings(); S.ready = readyFromSettings(saved); S.schedulerJobs = schedulerJobsFromSettings(saved); S.sheetOrder = sheetOrderFrom(saved); if (Number(saved.target) > 0) S.settings.target = Number(saved.target); if (saved.costs) S.settings.costs = saved.costs;
+                  const was = JSON.stringify(S.mirror); S.mirror = mirrorFromSettings(saved); if (JSON.stringify(S.mirror) !== was) startMirror(); }
             catch (err) { logger.warn('[scheduler] reload settings failed', err); }
         }
         if (tables.has('plant_schedule') || tables.has('plant_schedule_settings') || tables.has('casting_phases') || tables.has('project_castings') || tables.has('task_descriptions')) {
@@ -2034,9 +2116,11 @@ async function init() {
         if (Number(saved.target) > 0) S.settings.target = Number(saved.target);
         S.ready = readyFromSettings(saved);
         S.schedulerJobs = schedulerJobsFromSettings(saved);
+        S.mirror = mirrorFromSettings(saved);
         await loadBase();
         await loadRows();
         render();
+        startMirror();
     } catch (err) {
         logger.error('[scheduler] init failed', err);
         $('sc-grid-wrap').innerHTML = `<div class="sc-loading">Could not load: ${esc(err.message || err)}</div>`;
@@ -2044,6 +2128,7 @@ async function init() {
 }
 
 // debugging hooks (read-only use from the console)
-window.__scheduler = { S, planCasting, stagingDaysFor, lockReport, mappedPhases, nextWorking, undo, redo, HIST };
+window.__scheduler = { S, planCasting, stagingDaysFor, lockReport, mappedPhases, nextWorking, undo, redo, HIST,
+    mirrorDryRun: (from, to) => runSheetMirror({ from: from || S.mirror.from || mirrorDefaultWindow().from, to: to || S.mirror.to || mirrorDefaultWindow().to }, { dryRun: true, savedOrders: S.sheetOrder }), mirrorTick };
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

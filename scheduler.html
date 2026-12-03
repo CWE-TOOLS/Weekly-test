@@ -63,7 +63,7 @@
     <link rel="stylesheet" href="src/styles/variables.css">
     <link rel="stylesheet" href="src/styles/base.css">
     <link rel="stylesheet" href="src/styles/buttons.css">
-    <link rel="stylesheet" href="src/styles/scheduler.css?v=20261029-9">
+    <link rel="stylesheet" href="src/styles/scheduler.css?v=20261203-5">
 </head>
 <body>
 <div id="sc-app">
@@ -72,7 +72,7 @@
             <a href="index.html" class="sc-nav">&larr; Weekly Schedule</a>
             <a href="project-portal.html" class="sc-nav">Project Portal</a>
             <a href="releasability.html" class="sc-nav">Releasability Board</a>
-            <h1 class="sc-title">Plant Scheduler <span class="sc-badge" id="sc-badge">PREVIEW — the weekly still reads the Google Sheet Optimizers</span></h1>
+            <h1 class="sc-title">Plant Scheduler <span class="sc-badge" id="sc-badge">PREVIEW — the weekly still reads the Google Sheet Optimizers</span> <button type="button" class="sc-mirror-chip" id="sc-mirror" hidden></button></h1>
         </div>
         <div class="sc-top-right">
             <input type="search" id="sc-search" placeholder="Search job # or name…" autocomplete="off">
@@ -136,6 +136,15 @@
                     <label><input type="radio" name="sc-source" value="scheduler"> <b>Plant Scheduler</b> <small>— this page's schedule; the Sheet Optimizers are no longer read</small></label>
                 </div>
                 <p class="sc-hint" id="sc-source-note"></p>
+                <h3>Follow the Google Sheet Optimizers</h3>
+                <p class="sc-hint">While the plant still plans on the sheets: every couple of minutes the scheduler's days in this range are made identical to the sheets (tasks, hours, days). The sheets are the master &mdash; anything changed by hand here in that range is replaced. Days outside the range are never touched. It runs on whichever Plant Scheduler page is open.</p>
+                <div class="sc-mirror-set">
+                    <label><input type="checkbox" id="sc-mirror-on"> <b>Follow the sheets</b></label>
+                    <label>from <input type="date" id="sc-mirror-from"></label>
+                    <label>to <input type="date" id="sc-mirror-to"></label>
+                    <button type="button" class="btn-secondary" id="sc-mirror-now" title="Check the sheets right now, and apply a big change that an automatic check held back">Match now</button>
+                </div>
+                <p class="sc-hint" id="sc-mirror-note"></p>
                 <h3>Crew by team</h3>
                 <p class="sc-hint">Leader and people of each team. The Task mover offers these names; anyone can be borrowed by another team for a day.</p>
                 <div id="sc-crew" class="sc-crew-table"></div>
@@ -155,6 +164,6 @@
 
     <div id="sc-toast" class="sc-toast" hidden></div>
 </div>
-<script type="module" src="src/pages/scheduler/scheduler-page.js?v=20261103-2"></script>
+<script type="module" src="src/pages/scheduler/scheduler-page.js?v=20261203-5"></script>
 </body>
 </html>
