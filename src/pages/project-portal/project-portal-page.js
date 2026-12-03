@@ -3206,7 +3206,7 @@ async function optPullLegacyHours(casting) {
             }
         }
     }
-    scaffold.sort((a, b) => { const i = DEPARTMENT_ORDER.indexOf(a.department), j = DEPARTMENT_ORDER.indexOf(b.department); return (i === -1 ? 999 : i) - (j === -1 ? 999 : j); });
+    stgSortScaffold(castNum, scaffold);
     return { filled, skipped: skippedTeams.length ? `${skippedTeams.join(', ')} already had hours` : '' };
 }
 async function handlePullLegacyHours(castingId) {
@@ -3422,6 +3422,7 @@ async function loadStagingDescriptions() {
         currentStagingDescriptions.set(k, v);
     }
 
+    await loadStgOrders();   // each casting's own section order, if it was dragged (2026-12-03)
     buildStgScaffold();
     deriveStagingMilestones();
 }
@@ -3532,6 +3533,77 @@ function stgDayDateOnlyHtml(castNum, department, day) {
 // Scaffold = the standard department sequence (each with at least Day 1) unioned with every
 // (department, day) that already has a saved/scheduled description — so authored rows,
 // including non-standard departments, always render.
+// ---- Section order per casting (user 2026-12-03): the sections can be dragged into the order of the casting's cycle,
+// top = first. Kept in a settings row stg_order:<castingId>; a casting with no row keeps the standard weekly order.
+const STG_ORDER_PREFIX = 'stg_order:';
+let stgOrders = new Map();   // castingNumber -> [department, ...]
+function stgCastingIdOf(castNum) { const c = currentCastings.find(x => String(x.casting_number || '') === String(castNum)); return c ? c.id : null; }
+async function loadStgOrders() {
+    stgOrders = new Map();
+    if (!currentCastings.length) return;
+    try {
+        const rows = await loadSettingRows(currentCastings.map(c => STG_ORDER_PREFIX + c.id));
+        for (const c of currentCastings) {
+            const v = rows.get(STG_ORDER_PREFIX + c.id);
+            if (v && Array.isArray(v.order) && v.order.length) stgOrders.set(String(c.casting_number || ''), v.order.map(String));
+        }
+    } catch (e) { logger.warn('[project-portal] staging order load failed', e); }
+}
+/** Sort a casting's sections: its dragged order (sections the order does not name go last, in the standard order), else the standard weekly order. */
+function stgSortScaffold(castNum, scaffold) {
+    const std = (d) => { const i = DEPARTMENT_ORDER.indexOf(d); return i === -1 ? 9999 : i; };
+    const saved = stgOrders.get(String(castNum));
+    const rank = (d) => { if (!saved) return std(d); const i = saved.indexOf(d); return i === -1 ? 100000 + std(d) : i; };
+    scaffold.sort((a, b) => rank(a.department) - rank(b.department));
+    return scaffold;
+}
+async function saveStgOrder(castNum, order) {
+    const id = stgCastingIdOf(castNum);
+    if (!id) return;
+    if (order && order.length) stgOrders.set(String(castNum), order); else stgOrders.delete(String(castNum));
+    try { await setSettingRow(STG_ORDER_PREFIX + id, order && order.length ? { order } : null); }
+    catch (err) { logger.error('[project-portal] save staging order failed:', err); showToast('Could not save the order: ' + (err.message || err), 'error'); }
+}
+async function handleResetStgOrder(castNum) {
+    const scaffold = currentStagingScaffold.get(castNum);
+    if (!scaffold || !stgOrders.has(String(castNum))) return;
+    await saveStgOrder(castNum, null);
+    stgSortScaffold(castNum, scaffold);
+    renderStaging();
+    showToast(`Cast ${castNum}: sections are back in the standard order.`);
+}
+let stgSortables = [];
+function ensureStgSortables() {
+    stgSortables.forEach(s => { try { s.destroy(); } catch {} });
+    stgSortables = [];
+    if (typeof window.Sortable === 'undefined') return;
+    document.querySelectorAll('#pp-stg-columns .pp-opt-deptgrid').forEach(grid => {
+        stgSortables.push(window.Sortable.create(grid, {
+            animation: 180,
+            easing: 'cubic-bezier(0.22, 0.61, 0.36, 1)',
+            handle: '.pp-stg-grip',
+            draggable: '.pp-opt-dept',
+            ghostClass: 'pp-stg-dept-ghost',
+            chosenClass: 'pp-stg-dept-chosen',
+            forceFallback: true,
+            fallbackTolerance: 4,
+            scroll: true,
+            scrollSensitivity: 80,
+            scrollSpeed: 16,
+            onEnd: async (evt) => {
+                if (evt.oldIndex === evt.newIndex || evt.oldIndex === undefined || evt.newIndex === undefined) return;
+                const castNum = grid.dataset.castingNumber;
+                const scaffold = currentStagingScaffold.get(castNum);
+                if (!scaffold) return;
+                const order = [...grid.children].filter(el => el.classList.contains('pp-opt-dept')).map(el => el.dataset.department);
+                scaffold.sort((a, b) => order.indexOf(a.department) - order.indexOf(b.department));
+                await saveStgOrder(castNum, order);
+                renderStaging();
+            }
+        }));
+    });
+}
+
 function buildStgScaffold() {
     currentStagingScaffold = new Map();
 
@@ -3560,9 +3632,9 @@ function buildStgScaffold() {
         for (const dept of extras) {
             depts.push({ department: dept, days: Math.max(1, deptMax.get(dept) || 1) });
         }
-        // Weekly order throughout (a casting with October Mill days and November Parts days reads CNC, Parts, Mill, Form Out…).
-        const orderIdx = (d) => { const i = DEPARTMENT_ORDER.indexOf(d); return i === -1 ? Number.MAX_SAFE_INTEGER : i; };
-        depts.sort((a, b) => orderIdx(a.department) - orderIdx(b.department));
+        // Weekly order throughout (a casting with October Mill days and November Parts days reads CNC, Parts, Mill, Form Out…),
+        // unless the sections of this casting were dragged into their own order.
+        stgSortScaffold(castNum, depts);
         currentStagingScaffold.set(castNum, depts);
     }
 }
@@ -3648,6 +3720,7 @@ function renderStgColumns() {
 
     wrap.innerHTML = visible.map(c => renderStgColumn(c)).join('');
     wrap.style.gridTemplateColumns = `repeat(${visible.length}, minmax(0, 1fr))`;
+    ensureStgSortables();   // sections drag by their grip (2026-12-03)
 }
 
 function renderStgColumn(casting) {
@@ -3687,7 +3760,7 @@ function renderStgColumn(casting) {
         return `
             <section class="pp-opt-dept" data-department="${escapeAttr(department)}" data-casting-number="${escapeAttr(castNum)}">
                 <div class="pp-opt-dept-head">
-                    ${deptChip(department)}
+                    <span class="pp-stg-head-left"><span class="pp-stg-grip" title="Drag to move ${escapeAttr(department)} up or down — the top section is the first in the cycle" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="18" r="1"/></svg></span>${deptChip(department)}</span>
                     <div class="pp-opt-dept-actions">
                         <button type="button" class="pp-opt-add-day" data-action="add-day" data-casting-number="${escapeAttr(castNum)}" data-department="${escapeAttr(department)}" title="Add a day">+ Day</button>
                         <button type="button" class="pp-opt-dept-remove" data-action="remove-dept" data-casting-number="${escapeAttr(castNum)}" data-department="${escapeAttr(department)}" title="Remove ${escapeAttr(department)}" aria-label="Remove ${escapeAttr(department)}">&times;</button>
@@ -3740,6 +3813,7 @@ function renderStgColumn(casting) {
                 ${sectionsHtml}
             </div>
             ${addDept}
+            ${stgOrders.has(castNum) ? `<button type="button" class="pp-stg-order-reset" data-action="reset-stg-order" data-casting-number="${escapeAttr(castNum)}" title="Put Cast ${escapeAttr(castNum)}'s sections back in the standard order">&#8634; Standard order</button>` : ''}
         </div>
     `;
 }
@@ -3772,6 +3846,7 @@ function handleCopyStaging(castNum) {
     }
     copiedStaging = {
         fromCastNum: castNum,
+        customOrder: stgOrders.has(String(castNum)),   // the copy carries a dragged section order along
         scaffold: scaffold.map(s => ({ department: s.department, days: s.days })),
         descById,
         taskById: { ...copiedStaging_tasks }
@@ -3848,6 +3923,7 @@ async function handlePasteStaging(targetCastNum) {
         }
         // 3. Match the target's grid shape to the source.
         currentStagingScaffold.set(targetCastNum, copiedStaging.scaffold.map(s => ({ department: s.department, days: s.days })));
+        await saveStgOrder(targetCastNum, copiedStaging.customOrder ? copiedStaging.scaffold.map(s => s.department) : null);
 
         renderStaging();
         showToast(`Pasted staging from Cast ${copiedStaging.fromCastNum} into Cast ${targetCastNum}.`);
@@ -3910,7 +3986,7 @@ function handleAddStagingDept(castNum, dept) {
     if (!scaffold) return;
     if (scaffold.some(s => s.department === dept)) return;
     scaffold.push({ department: dept, days: 1 });
-    scaffold.sort((a, b) => DEPARTMENT_ORDER.indexOf(a.department) - DEPARTMENT_ORDER.indexOf(b.department));
+    stgSortScaffold(castNum, scaffold);   // a dragged casting gets the new section at the bottom, ready to be dragged
     renderStgColumns();
 }
 
@@ -5073,7 +5149,7 @@ async function handlePasteHours(targetCastingId) {
                 pasted++;
             } catch (err) { failed++; logger.error('[project-portal] paste day failed:', err); }
         }
-        scaffold.sort((a, b) => DEPARTMENT_ORDER.indexOf(a.department) - DEPARTMENT_ORDER.indexOf(b.department));
+        stgSortScaffold(tCast, scaffold);
         deriveStagingMilestones();
         renderOptimizer();
         const why = [created ? `${created} day${created === 1 ? '' : 's'} added` : '', locked ? `${locked} skipped — those days already happened` : '', failed ? `${failed} FAILED to save` : ''].filter(Boolean).join('; ');
@@ -11279,6 +11355,8 @@ function wireEvents() {
     const stgColumns = document.getElementById('pp-stg-columns');
     if (stgColumns) {
         stgColumns.addEventListener('click', (e) => {
+            const resetOrd = e.target.closest('button[data-action="reset-stg-order"]');
+            if (resetOrd) { handleResetStgOrder(resetOrd.dataset.castingNumber); return; }
             const headerBtn = e.target.closest('button[data-action="select-col"]');
             if (headerBtn) {
                 handleSelectStgCasting(headerBtn.dataset.castingId);
