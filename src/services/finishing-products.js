@@ -112,10 +112,21 @@ async function saveDefs(change) {
     defs = list;
 }
 
-/** Words as typed -> one test for a note segment ("Ghost Shield" also finds "ghost-shield", "GHOSTSHIELD", "ghost shields"). */
+/**
+ * Words as typed -> one test for a note segment ("Ghost Shield" also finds "ghost-shield", "GHOSTSHIELD", "ghost shields").
+ * 2026-11-30: the words of one entry are also found in ANOTHER ORDER ("Resin Pad #100" was added and the note said
+ * "#100 Resin pad": stored, never shown). Word by word: letters may run on ("pad" finds "pads"), a number or a
+ * one/two-letter word must stand whole ("100" never finds "1000").
+ */
 function wordsRe(words) {
-    const parts = cleanWords(words).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[\s-]+/g, '[\\s-]*'));
-    return parts.length ? new RegExp('(^|[^a-z0-9])(' + parts.join('|') + ')', 'i') : null;
+    const list = cleanWords(words);
+    const parts = list.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[\s-]+/g, '[\\s-]*'));
+    if (!parts.length) return null;
+    const phrase = new RegExp('(^|[^a-z0-9])(' + parts.join('|') + ')', 'i');
+    const loose = list
+        .map(w => (w.toLowerCase().match(/[a-z0-9]+/g) || []).map(t => new RegExp('(^|[^a-z0-9])' + t + (/\d$/.test(t) ? '(?![0-9])' : (t.length < 3 ? '(?![a-z0-9])' : '')), 'i')))
+        .filter(tests => tests.length > 1);
+    return { test: seg => phrase.test(seg) || loose.some(tests => tests.every(t => t.test(seg))) };
 }
 /** Every product the notes can name: the built-in ones (with their stored rate / extra words) + the ones added in the portal. */
 function catalog() {

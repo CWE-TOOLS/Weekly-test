@@ -119,7 +119,8 @@ import {
     DEPARTMENT_ORDER,
     DEPARTMENT_COLORS,
     normalizeDepartment,
-    normalizeDepartmentClass
+    normalizeDepartmentClass,
+    dunhamsCounterpart
 } from '../../config/department-config.js';
 import {
     loadClassroomTasks,
@@ -130,11 +131,12 @@ import {
 } from '../../services/classroom-tasks-service.js';
 import { renderCastingLayout, computeLayoutRects, parseDimension, tableBlockRects, CASTING_AREAS } from './casting-layout.js?v=20261112-1';
 import { attachLayoutDrag } from './casting-layout-drag.js?v=20261120-1';
-import { LAYOUT_DAYS_PREFIX, normLayoutDays, resolveLayoutDays, layoutDayRows, layoutDaysEmpty, layoutDaysCanon, castDayDates, layoutDayOf, layoutDaysSplit, layoutDaySide, placeKeys, inventoryPieceRows, inventoryRowsOfDay, batchDaysStamp, batchDaysPrinted } from '../../utils/layout-days.js?v=20261120-7';
+import { LAYOUT_DAYS_PREFIX, normLayoutDays, resolveLayoutDays, layoutDayRows, layoutDaysEmpty, layoutDaysCanon, castDayDates, layoutDayOf, layoutDaysSplit, layoutDaySide, placeKeys, inventoryPieceRows, inventoryRowsOfDay, batchDaysStamp, batchDaysPrinted, batchDaysNote, batchDaysChanged } from '../../utils/layout-days.js?v=20261203-1';
+import { REPAIR_KIT_PREFIX, REPAIR_KIT_LABEL, normRepairKit, repairKitStates, repairKitAfterClick, repairKitAfterPrint, repairKitToStore } from '../../utils/repair-kit.js?v=20261125-7';
 import { activateJigListTab } from './jig-list.js?v=20261124-2';
 import { CI_DEPENDENT, MS, CI_STATE, milestonesApply, AUTO_MILESTONES, PORTAL_MANUAL_MILESTONES, APPROVALS_TAB_ITEMS } from '../../config/milestones-config.js?v=20261119-1';
 import { SLUMP_TARGET_DEFAULTS, FINAL_BACKUP_PIG_REDUCTION_PCT, parsePigReduction, BT_IMPORT_META, btOverrides, btImportStamp, btStampDate, additiveAmount, batchTotalsRows, renderBatchTotals, clampSlumpTarget, formatSlumpLabel, renderSlumpGraphic, renderBatchTicketCard, BATCH_PRINT_CSS, leftOverTicket } from '../../services/batch-ticket-render.js?v=20261125-1';
-import { finishingProductsHtml, faceSqFtOfInventory, loadFinishingDefs, initFinishingEditor } from '../../services/finishing-products.js?v=20261124-2';   // moved out 2026-10-30 so the weekly's week print shares the ticket code
+import { finishingProductsHtml, faceSqFtOfInventory, loadFinishingDefs, initFinishingEditor } from '../../services/finishing-products.js?v=20261130-2';   // moved out 2026-10-30 so the weekly's week print shares the ticket code
 import { loadBatchRules, saveBatchRules, rulesSizing, rulesPigReduction, drawBatchRulesPanel, setBatchRulesStatus, updateBatchRulesFloat, loadBatchPresets, saveBatchPreset, deleteBatchPreset } from '../../services/batch-rules.js?v=20261125-5';   // job batching rules (2026-11-25)
 import { invHash as invHashShared, invFingerprintRows, invColourFingerprintRows, invTypeColourFingerprintRows, printRebase } from '../../services/inventory-marks.js?v=20261124-4';
 import { loadMilestonesForProject, saveMilestone, isMilestonesMigrationPending, loadLayoutConditions, loadLayoutConditionsForCastings, LAYOUT_CONDITION_PREFIX, layoutConditionNote, parseLayoutCondition, sideWords } from '../../services/milestones-service.js';
@@ -1474,6 +1476,7 @@ function renderCastings() {
     renderApprovalsCard();
     renderTypeMaster();
     renderInventorySearch();
+    renderCastDupBanner();
 
     const hasProject = !!currentProjectNumber;
     needsSave.hidden = hasProject;
@@ -1537,7 +1540,7 @@ function renderCastingCard(c) {
                     </svg>
                 </div>
                 <div class="pp-cast-card-num">
-                    <input type="text" class="pp-cast-card-num-input" data-field="casting_number" value="${escapeAttr(c.casting_number || '')}" />
+                    <input type="text" class="pp-cast-card-num-input${castDupTitle(c) ? ' pp-cast-num-dup' : ''}" data-field="casting_number" value="${escapeAttr(c.casting_number || '')}"${castDupTitle(c) ? ` title="${escapeAttr(castDupTitle(c))}"` : ''} />
                 </div>
                 <div class="pp-cast-card-desc">
                     <input type="text" class="pp-cast-card-desc-input" data-field="description" value="${escapeAttr(c.description || '')}" placeholder="(no description)" />
@@ -1827,9 +1830,10 @@ async function handleAddCastingClick() {
     // Fast path: when we have a valid auto-suggested number, create the
     // casting immediately. This avoids a draft state where rapid second
     // clicks could collide on the same suggested number.
+    const suggestedElsewhere = suggested ? castNameElsewhere(suggested, currentPhasesEnabled ? currentPhaseId : null) : [];
     if (suggested) {
-        if (phaseScoped.some(c => (c.casting_number || '').toLowerCase() === suggested.toLowerCase())) {
-            // Suggestion already taken — fall through to manual draft input.
+        if (phaseScoped.some(c => (c.casting_number || '').toLowerCase() === suggested.toLowerCase()) || suggestedElsewhere.length) {
+            // Suggestion already taken (in this phase, or by another phase of the job) — fall through to manual draft input.
         } else {
             list.hidden = false;
             empty.hidden = true;
@@ -1902,6 +1906,11 @@ async function handleAddCastingClick() {
     }
     numInput.focus();
     numInput.select();
+    if (suggestedElsewhere.length) {
+        numInput.classList.add('pp-cast-num-conflict');
+        showToast(`The next name here would be "${suggested}", but ${castPhasesText(suggestedElsewhere)} already ${new Set(suggestedElsewhere.map(c => c.phase_id || null)).size > 1 ? 'have' : 'has'} a cast "${suggested}". ${CAST_UNIQUE_RULE} Type a name no other phase uses.`, 'warning', 10000);
+    }
+    numInput.addEventListener('input', () => numInput.classList.remove('pp-cast-num-conflict'));
 
     let blurTimer = null;
     const cleanup = () => card.remove();
@@ -1916,6 +1925,13 @@ async function handleAddCastingClick() {
         }
         if (getCastingsForActivePhase().some(c => (c.casting_number || '').toLowerCase() === num.toLowerCase())) {
             showToast(currentPhasesEnabled ? 'That casting # already exists in this phase.' : 'That casting # already exists for this project.', 'error');
+            numInput.focus();
+            return;
+        }
+        const elsewhere = castNameElsewhere(num, currentPhasesEnabled ? currentPhaseId : null);
+        if (elsewhere.length) {                          // a name another phase of the job has (2026-11-30)
+            numInput.classList.add('pp-cast-num-conflict');
+            showToast(`Cast "${num}" is already used in ${castPhasesText(elsewhere)}. ${CAST_UNIQUE_RULE} Type another name.`, 'error', 10000);
             numInput.focus();
             return;
         }
@@ -2108,6 +2124,7 @@ async function handleCreateRemakeSubmit() {
         while (phaseScoped.some(c => (c.casting_number || '') === String(n))) n++;
         suggested = String(n);
     }
+    suggested = castNameFreeOnJob(suggested);            // never a name another phase of the job has (2026-11-30)
 
     if (submitBtn) submitBtn.disabled = true;
     try {
@@ -2379,22 +2396,102 @@ async function handleImportRemakesConfirm() {
     }
 }
 
+// ---- Cast names unique ACROSS the phases of a job (2026-11-30) ------------------------------------------------
+// The database only refuses the same cast name inside one phase. The Releasability Board, the weekly and the
+// Optimizer find a cast by job + cast name, so one name in two phases gets mixed up (user rule 2026-11-12: unique
+// across phases). A new cast / a rename to a name another phase already has is refused and the phase is named.
+// Names that already clash are only POINTED OUT (banner over the list + amber box), nothing is changed.
+const CAST_UNIQUE_RULE = 'Cast names must be unique across all phases of a job.';
+const castNameKey = (v) => String(v ?? '').trim().toUpperCase();          // as the board compares them
+const castPhaseNameOf = (id) => currentPhases.find(ph => ph.id === id)?.phase_name || (id ? 'another phase' : 'no phase');
+/** The castings in OTHER phases of this job that carry this cast name. */
+function castNameElsewhere(name, phaseId, exceptId = null) {
+    if (!currentPhasesEnabled) return [];
+    const key = castNameKey(name);
+    if (!key) return [];
+    return currentCastings.filter(c => c.id !== exceptId && (c.phase_id || null) !== (phaseId || null) && castNameKey(c.casting_number) === key);
+}
+/** 'phase "P1"' / 'phases "P1" and "P2"' for the castings found. */
+function castPhasesText(list) {
+    const order = new Map(currentPhases.map((ph, i) => [ph.id, i]));
+    const ids = [...new Set(list.map(c => c.phase_id || null))].sort((a, b) => (order.get(a) ?? 999) - (order.get(b) ?? 999));
+    const q = ids.map(id => `"${castPhaseNameOf(id)}"`);
+    return q.length > 1 ? 'phases ' + q.slice(0, -1).join(', ') + ' and ' + q[q.length - 1] : 'phase ' + q[0];
+}
+/** Tooltip of a cast-name box whose name another phase has too ('' when it is the only one). */
+function castDupTitle(c) {
+    const where = castNameElsewhere(c.casting_number, c.phase_id, c.id);
+    return where.length ? `"${String(c.casting_number || '').trim()}" is also used in ${castPhasesText(where)}. ${CAST_UNIQUE_RULE} Rename one of them.` : '';
+}
+/** A name for a casting made by the portal itself (remake casting) that no casting of the job has, counting on from `name`. */
+function castNameFreeOnJob(name) {
+    const taken = (k) => currentCastings.some(c => castNameKey(c.casting_number) === castNameKey(k));
+    if (!currentPhasesEnabled || !taken(name)) return name;
+    const m = String(name).match(/^(.*?)(\d+)$/);
+    const prefix = m ? m[1] : String(name) + ' ';
+    const width = m ? m[2].length : 1;
+    let n = m ? Number(m[2]) : 1;
+    for (let i = 0; i < 1000; i++) { n += 1; const next = prefix + String(n).padStart(width, '0'); if (!taken(next)) return next; }
+    return name;
+}
+/** The banner over the casting list: every cast name two phases share, with the phases. */
+function renderCastDupBanner() {
+    const anchor = document.getElementById('pp-castings-empty');
+    if (!anchor) return;
+    let box = document.getElementById('pp-cast-dup-banner');
+    const by = new Map();
+    if (currentProjectNumber && currentPhasesEnabled) {
+        for (const c of currentCastings) { const k = castNameKey(c.casting_number); if (!k) continue; if (!by.has(k)) by.set(k, []); by.get(k).push(c); }
+    }
+    const clashes = [...by.values()].filter(list => new Set(list.map(c => c.phase_id || null)).size > 1)
+        .sort((a, b) => castNameKey(a[0].casting_number).localeCompare(castNameKey(b[0].casting_number), undefined, { numeric: true }));
+    if (!clashes.length) { box?.remove(); return; }
+    if (!box) { box = document.createElement('div'); box.id = 'pp-cast-dup-banner'; box.className = 'pp-cast-dup-banner'; box.setAttribute('role', 'status'); anchor.before(box); }
+    const order = new Map(currentPhases.map((ph, i) => [ph.id, i]));
+    const items = clashes.map(list => {
+        const ids = [...new Set(list.map(c => c.phase_id || null))].sort((a, b) => (order.get(a) ?? 999) - (order.get(b) ?? 999));
+        return `<span class="pp-cast-dup-item"><b>${escapeHtml(String(list[0].casting_number || '').trim())}</b><span class="pp-cast-dup-in">in</span>${ids.map(id => `<span class="pp-cast-dup-phase">${escapeHtml(castPhaseNameOf(id))}</span>`).join('<span class="pp-cast-dup-in">+</span>')}</span>`;
+    }).join('');
+    box.innerHTML = `<div class="pp-cast-dup-title">Same cast name in more than one phase</div>
+        <div class="pp-cast-dup-text">${CAST_UNIQUE_RULE} Rename these so every name is used once on the job (for example 1A and 1B):</div>
+        <div class="pp-cast-dup-list">${items}</div>`;
+}
+/** The amber boxes + the banner, after a rename (the cards are not redrawn while someone types). */
+function refreshCastDupMarks() {
+    document.querySelectorAll('#pp-castings-list .pp-cast-card[data-casting-id]').forEach(card => {
+        const c = currentCastings.find(x => x.id === card.getAttribute('data-casting-id'));
+        const inp = card.querySelector('.pp-cast-card-header input[data-field="casting_number"]');
+        if (!c || !inp || inp.classList.contains('pp-cast-num-conflict')) return;
+        const tip = castDupTitle(c);
+        if (tip) { inp.classList.add('pp-cast-num-dup'); inp.title = tip; }
+        else if (inp.classList.contains('pp-cast-num-dup')) { inp.classList.remove('pp-cast-num-dup'); inp.removeAttribute('title'); }
+    });
+    renderCastDupBanner();
+}
+
 const castNumConflictShown = new Map();   // castingId -> the typed number the toast was last shown for (one toast per attempt)
 /** A cast number another casting on the job already has can never save: say so, and put the saved number back once
- *  the PM leaves the box (not while typing, "1" on the way to "1A" must not be clobbered) (2026-11-03). */
-function castNumberConflict(id, numInput, typed) {
+ *  the PM leaves the box (not while typing, "1" on the way to "1A" must not be clobbered) (2026-11-03).
+ *  `where` = the castings of OTHER phases that have the name (2026-11-30); none = the clash is in this phase. */
+function castNumberConflict(id, numInput, typed, where = null) {
     const saved = String(currentCastings.find(c => c.id === id)?.casting_number || '');
     const leaving = document.activeElement !== numInput;
+    const place = where && where.length ? 'in ' + castPhasesText(where) : (currentPhasesEnabled ? 'in this phase' : 'on this job');
+    const rule = where && where.length ? ' ' + CAST_UNIQUE_RULE : '';
+    numInput.classList.remove('pp-cast-num-dup');
     numInput.classList.add('pp-cast-num-conflict');
-    numInput.title = `Cast number "${typed}" is already used on this job — it cannot be saved${saved ? `; still "${saved}"` : ''}.`;
+    numInput.title = `Cast "${typed}" is already used ${place} — it cannot be saved${saved ? `; still "${saved}"` : ''}.${rule}`;
     if (leaving) {
         numInput.value = saved;
         numInput.classList.remove('pp-cast-num-conflict'); numInput.removeAttribute('title');
         castNumConflictShown.delete(id);
-        showToast(`Cast number "${typed}" is already used on this job — kept "${saved}". Rename the other casting first.`, 'error', 6000);
+        showToast(where && where.length
+            ? `Cast "${typed}" is already used ${place} — kept "${saved}".${rule}`
+            : `Cast number "${typed}" is already used ${place} — kept "${saved}". Rename the other casting first.`, 'error', where && where.length ? 10000 : 6000);
+        refreshCastDupMarks();
     } else if (castNumConflictShown.get(id) !== typed) {
         castNumConflictShown.set(id, typed);
-        showToast(`Cast number "${typed}" is already used on this job — it will not save.`, 'error', 4000);
+        showToast(`Cast "${typed}" is already used ${place} — it will not save.${rule}`, 'error', where && where.length ? 8000 : 4000);
     }
 }
 const savesInFlight = new Set();   // promises of casting / inventory saves still talking to the database (a live reload waits for them)
@@ -2405,9 +2502,18 @@ async function handleSaveCastingNow(id) {
     if (!card) return;
     const numInput = card.querySelector('input[data-field="casting_number"]');
     const descInput = card.querySelector('input[data-field="description"]');
-    const num = numInput.value.trim();
+    let num = numInput.value.trim();
     const desc = descInput.value.trim();
     if (!num) return; // skip silently while empty; user is mid-edit
+    // A name another PHASE of the job has (2026-11-30): refused here, the database would take it.
+    const was = currentCastings.find(c => c.id === id);
+    const elsewhere = was && castNameKey(num) !== castNameKey(was.casting_number) ? castNameElsewhere(num, was.phase_id, id) : [];
+    if (elsewhere.length) {
+        castNumberConflict(id, numInput, num, elsewhere);
+        if (numInput.value.trim() === num) return;      // still in the box: nothing saves until the name is free
+        num = numInput.value.trim();                    // put back to the saved name: the description still saves
+        if (!num) return;
+    }
     try {
         const updated = await updateCasting(id, { casting_number: num, description: desc });
         if (updated) {
@@ -2416,6 +2522,7 @@ async function handleSaveCastingNow(id) {
         }
         numInput.classList.remove('pp-cast-num-conflict'); numInput.removeAttribute('title');
         castNumConflictShown.delete(id);
+        refreshCastDupMarks();
     } catch (err) {
         logger.error('[project-portal] save casting failed:', err);
         if (err.code === '23505') { castNumberConflict(id, numInput, num); return; }   // a number another casting already has
@@ -2439,6 +2546,7 @@ async function handleDeleteCasting(id) {
     try {
         await deleteCasting(id);
         if (castDaysCfgBy.has(id)) { castDaysCfgBy.delete(id); setSettingRow(LAYOUT_DAYS_PREFIX + id, null).catch(() => { /* an orphan settings row is harmless */ }); }
+        if (repairKitRows.has(id)) { repairKitRows.delete(id); setSettingRow(REPAIR_KIT_PREFIX + id, null).catch(() => { /* an orphan settings row is harmless */ }); }
         currentCastings = currentCastings.filter(x => x.id !== id);
         currentCastInvExpanded.delete(id);
         currentCastingInventory.delete(id);
@@ -2977,9 +3085,12 @@ async function activateOptimizerTab() {
         needsSave.hidden = false;
         noCastings.hidden = true;
         editor.hidden = true;
+        renderOptNotes();
         return;
     }
     needsSave.hidden = true;
+    renderOptNotes();                                   // at once, with what is known ...
+    loadOptPhaseNotes().then(() => renderOptNotes());   // ... and again with the phases' notes as stored
 
     if (currentCastings.length === 0) {
         try { currentCastings = await loadCastings(currentProjectNumber); } catch (e) { /* ignore */ }
@@ -3458,7 +3569,9 @@ function buildStgScaffold() {
 
 /** The Task box of a staging day: one of the team's tasks (the Plant Scheduler shows this word). */
 function stgTaskSelectHtml(castNum, department, day, current) {
-    const opts = tasksForDepartment(department);
+    // A Cranbury section ('Seal (Cranbury)') offers the tasks of its plain-named counterpart (Seal). Only this
+    // dropdown: the Plant Scheduler's teams do not know the Cranbury shop (user 2026-12-03).
+    const opts = tasksForDepartment(dunhamsCounterpart(department));
     const cur = String(current || '').trim();
     if (!opts.length) return cur ? `<span class="pp-stg-task-fixed" title="Task">${escapeHtml(cur)}</span>` : '';
     const missing = !cur ? ' pp-stg-task-missing' : '';
@@ -4087,7 +4200,113 @@ async function loadAllPhasesForProject() {
     }
 }
 
+// ---------- Optimizer Hours: the Notes box per PHASE (2026-11-30) ----------
+// On a phased job the Notes box of this tab belongs to the phase on screen (user 2026-11-30: "i need the notes box to
+// be per phase"); a job without phases keeps its one box (projects.optimizer_notes). Stored without SQL in the shared
+// settings table: key "optimizer_notes:<phaseId>", value { text, project_number }; no row = empty. Test copies use
+// their own keys so a try never reaches a real job. What a phased job had in its one box before stays where it is
+// (projects.optimizer_notes) and shows under the phase box for as long as it holds text - nothing is moved or deleted.
+const OPT_PHASE_NOTES_PREFIX = (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || /\/Weekly-test\//i.test(location.pathname))
+    ? 'optimizer_notes_test:' : 'optimizer_notes:';
+let optPhaseNotes = new Map();          // phase id -> the text as stored
+let optPhaseNotesFor = null;            // the job the notes were read for (null = not read: the box stays closed to typing)
+let optPhaseNotesFailed = false;        // the last read failed
+const optPhaseNoteDraft = new Map();    // phase id -> { text, project } typed and not stored yet
+const optPhaseNoteTimers = new Map();   // phase id -> debounce handle
+
+function optPhaseNotesOn() { return !!(currentProjectNumber && currentPhasesEnabled && currentPhaseId && currentPhases.some(p => p.id === currentPhaseId)); }
+
+async function loadOptPhaseNotes() {
+    const pn = currentProjectNumber;
+    if (!pn || !currentPhasesEnabled || !currentPhases.length) return false;
+    try {
+        const got = await loadSettingRows(currentPhases.map(ph => OPT_PHASE_NOTES_PREFIX + ph.id), { strict: true });
+        if (currentProjectNumber !== pn) return false;
+        optPhaseNotes = new Map([...got].map(([k, v]) => [k.slice(OPT_PHASE_NOTES_PREFIX.length), String((v && v.text) || '')]));
+        optPhaseNotesFor = pn;
+        optPhaseNotesFailed = false;
+        return true;
+    } catch (e) {
+        logger.warn('[project-portal] the phase notes could not be read', e);
+        if (currentProjectNumber === pn) optPhaseNotesFailed = true;
+        return false;
+    }
+}
+
+/** Size a notes box to its text - now, and again once the tab has been laid out (a box measured while the panel is
+ *  still opening reads a height that is far too tall). */
+function optNotesGrow(el) {
+    const fit = () => { if (el.offsetParent !== null && el.clientWidth > 120) autoGrowTextarea(el); };
+    fit(); requestAnimationFrame(fit); setTimeout(fit, 350);
+}
+/** The Notes area of the Optimizer Hours tab: one box per job, or the phase's own box on a phased job. */
+function renderOptNotes() {
+    const phaseWrap = document.getElementById('pp-opt-phase-notes-wrap');
+    const ta = document.getElementById('pp-opt-phase-notes');
+    const jobWrap = document.getElementById('pp-opt-job-notes-wrap');
+    const jobTa = document.getElementById('pp-f-optimizer_notes');
+    const jobLabel = document.getElementById('pp-opt-job-notes-label');
+    if (!phaseWrap || !ta || !jobWrap || !jobTa || !jobLabel) return;
+    const on = optPhaseNotesOn();
+    phaseWrap.hidden = !on;
+    if (!on) {
+        jobWrap.hidden = false;
+        jobWrap.classList.remove('pp-opt-job-notes-old');
+        jobLabel.textContent = 'Notes';
+        optNotesGrow(jobTa);
+        return;
+    }
+    const pid = currentPhaseId;
+    const name = currentPhases.find(ph => ph.id === pid)?.phase_name || 'this phase';
+    document.getElementById('pp-opt-phase-notes-name').textContent = name;
+    const loaded = optPhaseNotesFor === currentProjectNumber;
+    ta.disabled = !loaded;
+    ta.placeholder = loaded ? `Notes for ${name} (hours / optimization)…`
+        : (optPhaseNotesFailed ? 'These notes could not be read just now. Open the tab again in a moment.' : 'Reading the notes…');
+    const want = optPhaseNoteDraft.has(pid) ? optPhaseNoteDraft.get(pid).text : (optPhaseNotes.get(pid) || '');
+    // never write over the box while it is being typed in for this same phase
+    if (ta.dataset.phaseId !== pid || document.activeElement !== ta) { if (ta.value !== want) ta.value = want; }
+    ta.dataset.phaseId = pid;
+    optNotesGrow(ta);
+    // what the job had in its one box before: kept in sight (and editable) until it is emptied
+    const keep = jobTa.value.trim() !== '' || document.activeElement === jobTa;
+    jobWrap.hidden = !keep;
+    jobWrap.classList.add('pp-opt-job-notes-old');
+    jobLabel.innerHTML = 'Earlier notes for the whole job <span class="pp-opt-phase-notes-sub">shown in every phase &middot; move what belongs to a phase into its box above</span>';
+    if (keep) optNotesGrow(jobTa);
+}
+
+function optPhaseNoteInput(ta) {
+    const pid = ta.dataset.phaseId;
+    if (!pid || ta.disabled) return;
+    autoGrowTextarea(ta);
+    optPhaseNoteDraft.set(pid, { text: ta.value, project: currentProjectNumber });
+    setProjectInfoStatus('saving');
+    if (optPhaseNoteTimers.has(pid)) clearTimeout(optPhaseNoteTimers.get(pid));
+    optPhaseNoteTimers.set(pid, setTimeout(() => saveOptPhaseNote(pid), 700));
+}
+
+/** Store what was typed for one phase (an emptied box = no row). The typing is kept if the save fails. */
+function saveOptPhaseNote(pid) {
+    if (optPhaseNoteTimers.has(pid)) { clearTimeout(optPhaseNoteTimers.get(pid)); optPhaseNoteTimers.delete(pid); }
+    const draft = optPhaseNoteDraft.get(pid);
+    if (!draft) return Promise.resolve();
+    const text = draft.text;
+    return trackSave((async () => {
+        try {
+            await setSettingRow(OPT_PHASE_NOTES_PREFIX + pid, text.trim() ? { text, project_number: draft.project || null } : null);
+            if (optPhaseNotesFor === draft.project) { if (text.trim()) optPhaseNotes.set(pid, text); else optPhaseNotes.delete(pid); }
+            if (optPhaseNoteDraft.get(pid) === draft) { optPhaseNoteDraft.delete(pid); setProjectInfoStatus('saved'); }
+        } catch (e) {
+            logger.error('[project-portal] phase notes not saved', e);
+            setProjectInfoStatus('error');
+            showToast('The phase notes could not be saved: ' + (e?.message || e) + '. They stay in the box - type again to retry.', 'error', 7000);
+        }
+    })());
+}
+
 function renderOptimizer() {
+    renderOptNotes();
     const mig = document.getElementById('pp-opt-migration'); if (mig) mig.hidden = !optScheduler || !isStagingTaskHoursMigrationPending();
     const sub = document.querySelector('[data-panel="optimizer"] .pp-opt-sub');
     if (sub) sub.textContent = optScheduler ? 'The days and tasks come from the Staging tab; enter the hours for each day here. The Plant Scheduler uses both.'
@@ -5276,7 +5495,7 @@ function invOutOfDatePrints(castingId, reprint = null) {
     const keep = new Map();
     for (const m of CI_DEPENDENT) {
         const r = msRow(castingId, m);
-        if (!r || r.status !== MS.ORANGE || r.note !== INV_CHANGED_NOTE) continue;
+        if (!r || r.status !== MS.ORANGE || !(r.note === INV_CHANGED_NOTE || (m === 'Batching Sheets' && batchDaysChanged(r.note).length))) continue;
         if (m === 'Batching Sheets' && reprint === 'same') continue;     // it turns green in a moment: its tickets come out the same
         keep.set(m, invBaselineIsAsPrinted(castingId, r));
     }
@@ -5491,15 +5710,29 @@ async function ciAdvance(castingId) {
 /** Batch tickets printed from this inventory went orange because of the edits: do their numbers really change?
  *  null = nothing to say (not printed, or orange for another reason); 'same' = the tickets come out the same and the
  *  colours are as printed; 'changed' = print them again. Special batching pages (Jane Street) are not compared yet. */
+// ---- A casting split over its cast days: only the days whose tickets change are printed again (2026-12-03) ----
+// user: "the batching only changed day 1 batching sheets. it should be able to tell the difference ... no need to
+// reprint both days if day 2's batching did not get affected". The verdict is still given when engineering presses
+// "Casting Inventory ready" (the tickets as printed against the inventory as it is now), but day by day: Batching
+// Sheets then reads "Batch tickets: Day 1 CHANGED, print again · Day 2 printed" and turns green once the changed
+// days are printed. Every day changes, or the days cannot be told apart: the whole casting, as before.
+const ciReprintDays = new Map();   // casting id -> { changed, needed } from the last check, until it is reported
 async function ciBatchReprintCheck(castingId) {
+    ciReprintDays.delete(castingId);
     const r = msRow(castingId, 'Batching Sheets');
-    if (!r || r.status !== MS.ORANGE || r.note !== INV_CHANGED_NOTE) return null;
+    const waiting = r && r.status === MS.ORANGE ? batchDaysChanged(r.note) : [];    // days already waiting for their reprint
+    if (!r || r.status !== MS.ORANGE || !(r.note === INV_CHANGED_NOTE || waiting.length)) return null;
     const bcBase = invBaselineColour(castingId);
-    if (!bcBase || bcBase !== invColourFingerprint(castingId)) return 'changed';   // colour changed, or an older lock with no colour record
-    if (getSpecialBatching(currentProjectNumber)) return specialReprintCheck(castingId);   // the Jane Street page compares its own tickets
+    const colourMoved = !bcBase || bcBase !== invColourFingerprint(castingId);      // colour changed, or an older lock with no colour record
+    const special = !!getSpecialBatching(currentProjectNumber);
+    if (colourMoved && (special || !bcBase)) return 'changed';
+    if (special) return specialReprintCheck(castingId);   // the Jane Street page compares its own tickets
     try { await ensureBatchTicketsLoaded(); } catch { return 'changed'; }
     await ensureCastDays();      // a split casting is compared day by day
-    return btReprintCheck(castingId) === 'same' ? 'same' : 'changed';
+    // a day that is still waiting for its reprint is never "the same": its paper is the old one whatever the ticket says now
+    const verdict = (colourMoved || waiting.length) ? 'changed' : (btReprintCheck(castingId) === 'same' ? 'same' : 'changed');
+    if (verdict === 'changed') { const days = btReprintDays(castingId, waiting, colourMoved); if (days) ciReprintDays.set(castingId, days); }
+    return verdict;
 }
 /** Special batching page (Jane Street): the embedded page compares its own tickets with the inventory as it is now.
  *  The frame is loaded when the tab was never opened; no answer within 15 s counts as "changed". */
@@ -5535,6 +5768,18 @@ function ciBatchReprintReport(castingId, verdict) {
         msSet(castingId, 'Batching Sheets', MS.GREEN, { note: null });   // the print stamp stays: the printed tickets are still right
         showToast(`${name}: the batch tickets come out the same — no need to print them again.`, 'success', 10000);
     } else {
+        const days = ciReprintDays.get(castingId);
+        ciReprintDays.delete(castingId);
+        if (days) {
+            // only these days are printed again; the others stay as printed
+            const ok = days.needed.filter(n => !days.changed.includes(n));
+            const list = (a) => a.map(n => 'Day ' + n).join(' and ');
+            msSet(castingId, 'Batching Sheets', MS.ORANGE, { note: batchDaysNote(ok, days.needed, days.changed) });
+            showToast(`${name}: the batch tickets of ${list(days.changed)} change — print ${days.changed.length === 1 ? 'that day' : 'those days'} again. ${list(ok)} ${ok.length === 1 ? 'comes' : 'come'} out the same: no need to print ${ok.length === 1 ? 'it' : 'them'} again.`, 'warning', 14000);
+            return;
+        }
+        // every day now (it may have been waiting for some days only)
+        if (msRow(castingId, 'Batching Sheets')?.note !== INV_CHANGED_NOTE) msSet(castingId, 'Batching Sheets', MS.ORANGE, { note: INV_CHANGED_NOTE });
         showToast(`${name}: the batch tickets change — print them again (Batching Sheets stays orange on the board until you do).`, 'warning', 10000);
     }
 }
@@ -5599,7 +5844,7 @@ async function printGate(castingIds, milestone) {
 }
 window.__ppMilestones = { printGate, stampPrinted, markWorking, topOffset: msTopOffset, on: msOn, setJigCasting: (id) => { msJigCastingId = id; updateMsFloat(); } };
 // Read-only hooks for checking the batch-ticket comparison from the console (nothing here saves).
-window.__ppBatchCheck = { reprint: btReprintCheck, signature: btPlanSignature, banner: renderBatchStaleBanner, tickets: getBatchTicketList, inventory: getInventoryFor, castings: () => currentCastings, load: ensureBatchTicketsLoaded };
+window.__ppBatchCheck = { reprint: btReprintCheck, reprintDays: btReprintDays, signature: btPlanSignature, banner: renderBatchStaleBanner, tickets: getBatchTicketList, inventory: getInventoryFor, castings: () => currentCastings, load: ensureBatchTicketsLoaded };
 
 // ---- The floating "Releasability Board" box (bottom right) — what the current tab drives.
 function msDot(status) { return `<span class="pp-ms-dot pp-ms-${status}"${status === MS.NA ? ' title="N/A"' : ''}></span>`; }
@@ -6075,12 +6320,13 @@ async function activateTrackingTab() {
 
     await Promise.all([
         loadAllComponentsForCurrentProject(),
-        ensureCratesLoaded()
+        ensureCratesLoaded(),
+        loadRepairKitRows()
     ]);
     renderTracking();
     // Cast days (2026-11-20): split castings list their panels day by day once the weekly has answered.
     const daysFor = currentProjectNumber;
-    ensureCastDays().then(() => { if (currentProjectNumber === daysFor && currentTab === 'tracking' && castDaysCfgBy.size) renderTracking(); });
+    ensureCastDays().then(() => { if (currentProjectNumber === daysFor && currentTab === 'tracking') renderTracking(); });   // also: the repair kit goes with the LAST cast day
     // Every open re-reads the Casting Inventory and checks the list against it (out-of-band writes included).
     syncTrackingFromInventory({ fresh: true });
 }
@@ -7439,6 +7685,122 @@ function printCastingLayoutNow() {
     w.print();
 }
 
+// ---------- REPAIR KIT (2026-11-25): a tracking bubble per CASTING. The rules are in src/utils/repair-kit.js ----------
+// Normally off; on by itself for the last casting of the job (of the phase on a phased job); a tick set by hand
+// anywhere stops the automatic one; a sheet already printed with it for a casting that has been cast keeps it.
+let repairKitRows = new Map();      // casting id -> { manual, printed }
+let repairKitRowsFor = null;        // the job the rows were read for (null = not read yet)
+async function loadRepairKitRows({ strict = false } = {}) {
+    const pn = currentProjectNumber;
+    const ids = currentCastings.map(c => c.id);
+    try {
+        const got = ids.length ? await loadSettingRows(ids.map(id => REPAIR_KIT_PREFIX + id), { strict: true }) : new Map();
+        if (currentProjectNumber !== pn) return false;
+        repairKitRows = new Map([...got].map(([k, v]) => [k.slice(REPAIR_KIT_PREFIX.length), normRepairKit(v)]));
+        repairKitRowsFor = pn;
+        return true;
+    } catch (e) {
+        logger.warn('[project-portal] repair kit ticks could not be read', e);
+        if (strict) throw e;
+        return false;
+    }
+}
+/** The weekly has been asked when this job casts (answered or not: after that the stored dates are all there is). */
+function repairKitDaysKnown() { return !!weeklyCastDates && weeklyCastDatesFor === String(currentProjectNumber || '').trim(); }
+/** The castings that share one repair kit with this one (its phase on a phased job, else the job), with their cast days. */
+function repairKitGroup(casting) {
+    const group = currentPhasesEnabled ? currentCastings.filter(c => (c.phase_id || null) === (casting.phase_id || null)) : currentCastings;
+    return group.map(c => {
+        const i = castDayInfo(c);
+        const own = String(c.casting_date || '').slice(0, 10);
+        return { id: c.id, castDate: i.last || i.first || (/^\d{4}-\d{2}-\d{2}$/.test(own) ? own : null), castOver: i.state === 'done' };
+    });
+}
+function repairKitState(castingId) {
+    const casting = currentCastings.find(c => c.id === castingId);
+    if (!casting || repairKitRowsFor !== currentProjectNumber) return null;
+    return repairKitStates(repairKitGroup(casting), repairKitRows).get(castingId) || null;
+}
+function repairKitCastName(id) { return currentCastings.find(c => c.id === id)?.casting_number || '?'; }
+/** The bubble in a casting's header on the Tracking tab. */
+function repairKitChipHtml(casting) {
+    const st = repairKitState(casting.id);
+    const chip = (cls, attrs, tag, title) => `<button type="button" class="pp-track-phase-chip pp-rk-chip${cls}" ${attrs} title="${escapeAttr(title)}">${REPAIR_KIT_LABEL}${tag ? `<span class="pp-rk-tag">${escapeHtml(tag)}</span>` : ''}</button>`;
+    if (!st) return `<span class="pp-rk">${chip('', 'disabled', '', 'Reading the repair kit ticks…')}</span>`;
+    if (!st.manual && !st.printed && !repairKitDaysKnown()) return `<span class="pp-rk">${chip('', 'disabled', 'checking the weekly…', 'The repair kit goes with the last casting: reading the cast days from the weekly')}</span>`;
+    const scope = currentPhasesEnabled ? 'phase' : 'job';
+    const col = `It prints as a ${REPAIR_KIT_LABEL} column on this casting's tracking sheet.`;
+    let tag = '', title = '';
+    if (st.why === 'hand-on') { tag = 'by hand'; title = `Ticked on by hand for this casting. ${col} The automatic tick on the last casting is off for this ${scope}. Click to take it off.`; }
+    else if (st.why === 'hand-off') { tag = 'off by hand'; title = 'Taken off by hand for this casting. Click to put it back.'; }
+    else if (st.why === 'printed') { tag = 'printed'; title = `The tracking sheet was printed with the repair kit (${castDayLong(st.printed)}) and this casting has been cast: the tick stays. Click to take it off.`; }
+    else if (st.why === 'last') { tag = 'auto \u00b7 last cast'; title = `Ticked by itself: this is the last casting of the ${scope}. ${col} It moves by itself when a later casting is added. Click to take it off.`; }
+    else if (st.why === 'by-hand-elsewhere') { title = `Off: the repair kit was ticked by hand on cast ${repairKitCastName(st.byHandId)}. Click to tick it on this casting too.`; }
+    else if (st.why === 'kept-elsewhere') { title = `Off: the repair kit already went with cast ${repairKitCastName(st.keptId)} (its tracking sheet was printed with it and it has been cast). Click to tick it on this casting too, by hand.`; }
+    else { title = `Off: the repair kit goes with the last casting of the ${scope} (cast ${repairKitCastName(st.lastId)}). Click to tick it on this casting by hand.`; }
+    // The sheet on the floor says something else than the tick does now
+    let hint = '';
+    const ft = msOn() ? msRow(casting.id, 'Final Tracking') : null;
+    const sheetPrinted = !!ft && (ft.status === MS.GREEN || (ft.status === MS.ORANGE && /print/i.test(String(ft.note || ''))));
+    if (st.printed && !st.on) hint = `<span class="pp-rk-hint" title="The tracking sheet of this casting was printed WITH the repair kit column (${escapeAttr(castDayLong(st.printed))}). The repair kit is off here now: print the tracking sheet again.">sheet printed WITH it \u2014 print again</span>`;
+    else if (st.on && !st.printed && sheetPrinted && castDayInfo(casting).state !== 'done') hint = `<span class="pp-rk-hint" title="The tracking sheet of this casting was printed without the repair kit column. Print the tracking sheet again.">sheet printed WITHOUT it \u2014 print again</span>`;
+    return `<span class="pp-rk">${chip(st.on ? ' pp-track-phase-active' : '', `data-action="toggle-repair-kit" data-casting-id="${escapeAttr(casting.id)}" aria-pressed="${st.on}"`, tag, title)}${hint}</span>`;
+}
+/** Next to the phase bubbles: which casting the repair kit is on right now (click = go there). */
+function renderRepairKitWhere() {
+    const el = document.getElementById('pp-rk-where');
+    if (!el) return;
+    const scoped = getCastingsForActivePhase();
+    if (!scoped.length || repairKitRowsFor !== currentProjectNumber) { el.innerHTML = ''; return; }
+    const on = scoped.filter(c => repairKitState(c.id)?.on);
+    const waiting = !repairKitDaysKnown() && !on.some(c => repairKitState(c.id)?.manual);
+    const text = waiting ? 'checking the weekly…' : on.length ? `Cast ${on.map(c => c.casting_number || '?').join(', ')}` : 'no casting';
+    const title = `${REPAIR_KIT_LABEL} is set per casting, not for the whole job: it is on by itself for the last casting, and can be ticked by hand on any casting below. Click to go to the casting.`;
+    el.innerHTML = `<button type="button" class="pp-track-phase-chip pp-rk-where${on.length && !waiting ? ' pp-track-phase-active' : ''}" data-rk-goto="${escapeAttr(on[0]?.id || '')}" title="${escapeAttr(title)}">${REPAIR_KIT_LABEL} \u2192 ${escapeHtml(text)}</button>`;
+}
+function repairKitGoto(castingId) {
+    if (!castingId) return;
+    const el = document.querySelector(`.pp-track-section[data-casting-id="${cssEscape(castingId)}"]`);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+async function handleToggleRepairKit(castingId) {
+    const before = repairKitState(castingId);
+    if (!before) return;
+    const want = !before.on;
+    try { await loadRepairKitRows({ strict: true }); }      // someone else may have ticked meanwhile
+    catch (e) { showToast('Could not read the repair kit ticks just now, so nothing was changed. Try again in a moment.', 'error', 6000); return; }
+    const st = repairKitState(castingId);
+    if (!st) return;
+    if (st.on === want) { renderTracking(); return; }       // already as asked (changed on another screen)
+    const store = repairKitToStore(repairKitAfterClick(st));
+    const had = repairKitRows.get(castingId);
+    if (store) repairKitRows.set(castingId, normRepairKit(store)); else repairKitRows.delete(castingId);
+    renderTracking();
+    try { await setSettingRow(REPAIR_KIT_PREFIX + castingId, store); }
+    catch (e) {
+        logger.error('[project-portal] repair kit tick not saved', e);
+        if (had) repairKitRows.set(castingId, had); else repairKitRows.delete(castingId);
+        renderTracking();
+        showToast('The repair kit tick could not be saved: ' + (e?.message || e), 'error', 6000);
+        return;
+    }
+    const now = repairKitState(castingId);
+    const cn = repairKitCastName(castingId);
+    const others = getCastingsForActivePhase().filter(c => c.id !== castingId && repairKitState(c.id)?.on).map(c => c.casting_number || '?');
+    showToast(now?.on
+        ? `Repair kit ON for cast ${cn}: it prints as a column on its tracking sheet.${now.why === 'hand-on' ? ' Set by hand, so the automatic tick on the last casting is off.' : ''}`
+        : `Repair kit OFF for cast ${cn}.${others.length ? ` It is on for cast ${others.join(', ')}.` : ' No casting has it now.'}`, 'success', 6000);
+}
+/** The tracking sheet went to the printer: remember that it was printed with the repair kit (or no longer is). */
+function repairKitRecordPrint(castingId, st) {
+    if (!st) return;
+    const store = repairKitToStore(repairKitAfterPrint(st, isoDay(new Date())));
+    if (JSON.stringify(store) === JSON.stringify(repairKitToStore(repairKitRows.get(castingId)))) return;
+    if (store) repairKitRows.set(castingId, normRepairKit(store)); else repairKitRows.delete(castingId);
+    setSettingRow(REPAIR_KIT_PREFIX + castingId, store).catch(e => logger.error('[project-portal] repair kit print not recorded', e));
+    if (currentTab === 'tracking') renderTracking();
+}
+
 function renderTrackingPhasesBar() {
     const bar = document.getElementById('pp-track-phases-bar');
     const chips = document.getElementById('pp-track-phases-chips');
@@ -7446,7 +7808,8 @@ function renderTrackingPhasesBar() {
     chips.innerHTML = TRACKING_PHASES.map(p => {
         const active = currentTrackingPhases.has(p);
         return `<button type="button" class="pp-track-phase-chip${active ? ' pp-track-phase-active' : ''}" data-phase="${escapeAttr(p)}" aria-pressed="${active}" title="${active ? 'Click to remove' : 'Click to add'} ${escapeAttr(p)}">${escapeHtml(p)}</button>`;
-    }).join('');
+    }).join('') + '<span id="pp-rk-where" class="pp-rk-where-wrap"></span>';
+    renderRepairKitWhere();
     bar.hidden = false;
 }
 
@@ -7478,6 +7841,7 @@ function renderTracking() {
     if (!list) return;
     pruneSelectedComponentIds();
     renderTrackingMismatchBanner();
+    renderRepairKitWhere();
     list.innerHTML = getCastingsForActivePhase().map(c => renderTrackSection(c)).join('');
     // <input> doesn't have an :indeterminate attribute, so set it via JS.
     list.querySelectorAll('.pp-track-select-all[data-indeterminate="true"]').forEach(cb => {
@@ -7704,6 +8068,7 @@ function renderTrackSection(casting) {
                     ${desc}
                 </button>
                 <div class="pp-track-section-print-group">
+                    ${repairKitChipHtml(casting)}
                     <button type="button" class="pp-track-section-stickers" data-action="print-stickers" data-casting-id="${escapeAttr(casting.id)}" ${count === 0 ? 'disabled' : ''} title="${count === 0 ? 'No panels to label' : `Print panel labels for Cast ${casting.casting_number || ''}`}">
                         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <polyline points="6 9 6 2 18 2 18 9"/>
@@ -8172,6 +8537,7 @@ async function flushPendingSaves() {
         const row = document.querySelector(`.pp-inv-row[data-inventory-id="${itemId}"]`);
         if (row) saveInventoryItem(itemId, row.getAttribute('data-casting-id'));
     }
+    for (const pid of [...optPhaseNoteTimers.keys()]) saveOptPhaseNote(pid);
     if (savesInFlight.size) await Promise.allSettled([...savesInFlight]);
 }
 async function runLiveReload() {
@@ -11026,6 +11392,11 @@ function wireEvents() {
             if (section) handleToggleTrackSection(section.dataset.castingId);
             return;
         }
+        const rkBtn = e.target.closest('button[data-action="toggle-repair-kit"]');
+        if (rkBtn) {
+            if (rkBtn.dataset.castingId) handleToggleRepairKit(rkBtn.dataset.castingId);
+            return;
+        }
         const printBtn = e.target.closest('button[data-action="print-tracking"]');
         if (printBtn) {
             const id = printBtn.dataset.castingId;
@@ -11257,6 +11628,7 @@ function wireEvents() {
     document.getElementById('pp-track-phases-chips')?.addEventListener('click', (e) => {
         const chip = e.target.closest('.pp-track-phase-chip');
         if (!chip) return;
+        if (chip.dataset.rkGoto !== undefined) { repairKitGoto(chip.dataset.rkGoto); return; }   // the repair kit is per casting
         handleToggleTrackingPhase(chip.dataset.phase);
     });
 
@@ -11338,12 +11710,18 @@ function wireEvents() {
     // Tab-level notes textareas (Castings + Optimizer) live outside #pp-form,
     // so they need their own auto-save listener. Fields are still in FORM_FIELDS,
     // so populate/read pick them up.
-    document.querySelectorAll('.pp-tab-notes-textarea').forEach(el => {
+    document.querySelectorAll('.pp-tab-notes-textarea:not([data-own-save])').forEach(el => {
         el.addEventListener('input', () => {
             autoGrowTextarea(el);
             scheduleProjectInfoSave();
         });
     });
+    // Optimizer Hours, phased job: the Notes box of the phase on screen saves to its own row (2026-11-30)
+    const optPhaseTa = document.getElementById('pp-opt-phase-notes');
+    if (optPhaseTa) {
+        optPhaseTa.addEventListener('input', () => optPhaseNoteInput(optPhaseTa));
+        optPhaseTa.addEventListener('blur', () => { const pid = optPhaseTa.dataset.phaseId; if (pid && optPhaseNoteTimers.has(pid)) saveOptPhaseNote(pid); });
+    }
 
     // Castings: add
     document.getElementById('pp-cast-add-btn').addEventListener('click', handleAddCastingClick);
@@ -12444,6 +12822,32 @@ function btReprintCheck(castingId) {
         if (!btTicketSameAsInventory(casting, ticket, t)) return 'changed';
     }
     return seen ? 'same' : 'none';
+}
+/** A split casting whose tickets change (2026-12-03): which cast days have to be printed again? A day is as printed
+ *  when every batched ticket of it comes out the same from the inventory as it is now and every colour that casts on
+ *  it has its ticket. `waiting` = days already waiting for their reprint. `colourMoved` = the casting's colours
+ *  changed: a left-over ticket then counts against its day (otherwise it decides nothing, as in btReprintCheck).
+ *  Returns { changed, needed }, or null when the days cannot be told apart (not split, every day changes, none does):
+ *  the whole casting is printed again, as before. */
+function btReprintDays(castingId, waiting = [], colourMoved = false) {
+    const casting = currentCastings.find(c => c.id === castingId), info = btDays(castingId);
+    if (!casting || !info) return null;
+    const needed = info.totals.map((t, i) => (t.pcs > 0 ? i + 1 : 0)).filter(Boolean);
+    const list = getBatchTicketList(castingId);
+    const blank = (t) => t.cuFt === null || t.cuFt === undefined || String(t.cuFt).trim() === '';
+    const changed = needed.filter(n => {
+        if (waiting.includes(n)) return true;
+        const mine = list.filter(t => btDayOf(t) === n);
+        if (!mine.some(t => !blank(t))) return true;                       // nothing batched on this day
+        const colours = btDayColorIds(castingId, n);
+        return mine.some(t => {
+            if (blank(t)) return colours.includes(t.colorLogId);          // a colour casts on this day and has no ticket
+            if (btLeftOver(castingId, t)) return colourMoved;
+            const tot = batchInventoryTotals(castingId, t);
+            return !tot || !tot.cuFtComplete || !tot.ffComplete || !btTicketSameAsInventory(casting, t, tot);
+        });
+    });
+    return (changed.length && changed.length < needed.length) ? { changed, needed } : null;
 }
 async function ensureBatchTicketsLoaded() {
     await ensureBatchRules();   // whoever compares or prints tickets plans them with the job's own batching rules
@@ -14019,6 +14423,8 @@ async function handleDeleteProjectPhase(phaseId) {
     if (!window.confirm(`Delete "${phase.phase_name}"?`)) return;
     try {
         await deletePhase(phaseId);
+        setSettingRow(OPT_PHASE_NOTES_PREFIX + phaseId, null).catch(() => { /* the row is read by nothing else */ });
+        optPhaseNotes.delete(phaseId); optPhaseNoteDraft.delete(phaseId);
         currentPhases = currentPhases.filter(p => p.id !== phaseId);
         if (currentPhaseId === phaseId) {
             currentPhaseId = null;
@@ -14461,7 +14867,10 @@ function descriptionLinesHtml(text) {
     return String(text || '').split(',').map(x => x.trim()).filter(Boolean).map(escapeHtml).join('<br>');
 }
 
-function buildTrackPrintHtml(casting, components, projectNumber, projectName, day = null) {
+/** Column order of the printed sheet: the phases, with the repair kit in front of CRATE (confirmed by the user 2026-11-25). */
+const TRACK_PRINT_ORDER = TRACKING_PHASES.flatMap(p => (p === 'CRATE' ? [REPAIR_KIT_LABEL, p] : [p]));
+
+function buildTrackPrintHtml(casting, components, projectNumber, projectName, day = null, repairKit = false) {
     const num = casting.casting_number || '';
     const desc = casting.description || '';
 
@@ -14469,9 +14878,9 @@ function buildTrackPrintHtml(casting, components, projectNumber, projectName, da
     // selected. FINAL is the QC hold-point — always force it on for the
     // printed traveler so the 2nd-initial sign-off column is never missing.
     const userPhases = TRACKING_PHASES.filter(p => currentTrackingPhases.has(p));
-    const selectedPhases = userPhases.includes('FINAL')
-        ? userPhases
-        : [...userPhases, 'FINAL'].sort((a, b) => TRACKING_PHASES.indexOf(a) - TRACKING_PHASES.indexOf(b));
+    // The repair kit (2026-11-25) is not a job-wide phase: it is a column only on the casting that has it.
+    const selectedPhases = [...userPhases, ...(userPhases.includes('FINAL') ? [] : ['FINAL']), ...(repairKit ? [REPAIR_KIT_LABEL] : [])]
+        .sort((a, b) => TRACK_PRINT_ORDER.indexOf(a) - TRACK_PRINT_ORDER.indexOf(b));
 
     // ---------- Header values ----------
     const projectLabel = [projectNumber, projectName]
@@ -14654,10 +15063,14 @@ async function handlePrintTracking(castingId) {
     if (!castingId) return;
     if (!(await printGate([castingId], 'Final Tracking'))) return;
     await ensureCastDaysForPrint('the tracking sheet will');
+    // Repair kit: read fresh (the last casting may have changed on another screen), after the cast days are in.
+    let kit = null;
+    try { await loadRepairKitRows({ strict: true }); kit = repairKitState(castingId); }
+    catch (e) { showToast('The repair kit ticks could not be read just now: this sheet prints WITHOUT the repair kit column. If this casting should have it, print again in a moment.', 'error', 9000); }
     msArmStamp([castingId], 'Final Tracking');
-    handlePrintTrackingNow(castingId);
+    handlePrintTrackingNow(castingId, kit);
 }
-function handlePrintTrackingNow(castingId) {
+function handlePrintTrackingNow(castingId, kit = null) {
     if (!castingId) return;
     const casting = currentCastings.find(c => c.id === castingId);
     if (!casting) {
@@ -14675,13 +15088,13 @@ function handlePrintTrackingNow(castingId) {
     const dayGroups = (castDayGroups(casting, components) || []).filter(g => g.comps.length);
     let html;
     if (dayGroups.length > 1) {
-        const docs = dayGroups.map(g => buildTrackPrintHtml(casting, g.comps, projectNumber, projectName, g));
+        const docs = dayGroups.map(g => buildTrackPrintHtml(casting, g.comps, projectNumber, projectName, g, !!kit?.on));
         const bodyOf = d => d.slice(d.indexOf('<body>') + 6, d.lastIndexOf('</body>'));
         const more = docs.slice(1).map(d => `<div style="break-before:page;page-break-before:always;">${bodyOf(d)}</div>`).join('');
         const at = docs[0].lastIndexOf('</body>');
         html = docs[0].slice(0, at) + more + docs[0].slice(at);
     } else {
-        html = buildTrackPrintHtml(casting, components, projectNumber, projectName, dayGroups[0] || null);
+        html = buildTrackPrintHtml(casting, components, projectNumber, projectName, dayGroups[0] || null, !!kit?.on);
     }
 
     // Remove any leftover iframe from a prior print attempt.
@@ -14711,6 +15124,7 @@ function handlePrintTrackingNow(castingId) {
             win.addEventListener('afterprint', cleanup);
             win.focus();
             msFlushPendingStamp();
+            repairKitRecordPrint(castingId, kit);
             win.print();
         } catch (err) {
             logger.error('[project-portal] print tracking failed:', err);
@@ -16497,21 +16911,29 @@ function pickBatchPrintDays(castingId) {
         byDay.set(d, o);
     }
     // what the Releasability Board has for each day so far
-    let before = null;
+    let before = null, changedDays = [];
     if (msOn()) {
-        const note = batchDaysStamp(dayNs, [], msRow(castingId, 'Batching Sheets'), dayNs.filter(n => !byDay.has(n)));
+        const row = msRow(castingId, 'Batching Sheets');
+        const note = batchDaysStamp(dayNs, [], row, dayNs.filter(n => !byDay.has(n)));
         before = note ? batchDaysPrinted(note) : dayNs;
+        // printed, then the Casting Inventory changed the tickets: of every day, or of the days the note names (2026-12-03)
+        const out = row && row.status === MS.ORANGE ? (row.note === INV_CHANGED_NOTE ? dayNs : batchDaysChanged(row.note)) : [];
+        changedDays = out.filter(n => byDay.has(n) && !before.includes(n));
     }
+    // some days changed and the others are still as printed: only the changed days are ticked to start with
+    const stillRight = changedDays.length ? dayNs.filter(n => byDay.has(n) && before && before.includes(n)) : [];
+    const dayList = (a) => a.map(n => 'Day ' + n).join(' and ');
     const rows = dayNs.map(n => {
         const o = byDay.get(n), pcs = info.totals[n - 1].pcs;
         const what = o
             ? `${pcs} pc${pcs === 1 ? '' : 's'} \u00b7 ${o.colors > 1 ? o.colors + ' colors \u00b7 ' : ''}${o.batches} batch${o.batches === 1 ? '' : 'es'}`
             : `${pcs} pc${pcs === 1 ? '' : 's'} \u00b7 no batch ticket yet (nothing imported on this day)`;
         const state = !o || !before ? '' : before.includes(n)
-            ? '<span class="pp-bt-days-state pp-bt-days-state-done">printed before</span>'
+            ? `<span class="pp-bt-days-state pp-bt-days-state-done">${stillRight.length ? 'still right, no reprint' : 'printed before'}</span>`
+            : changedDays.includes(n) ? '<span class="pp-bt-days-state pp-bt-days-state-changed">changed, print again</span>'
             : '<span class="pp-bt-days-state">not printed yet</span>';
         return `<label class="pp-bt-days-row${o ? '' : ' pp-bt-days-row-off'}">
-                <input type="checkbox" data-bt-print-day="${n}"${o ? ' checked' : ' disabled'}>
+                <input type="checkbox" data-bt-print-day="${n}"${!o ? ' disabled' : stillRight.includes(n) ? '' : ' checked'}>
                 <span class="pp-bt-days-name">Day ${n}</span>
                 <span class="pp-bt-days-date">${escapeHtml(info.dates[n - 1] ? shortDay(info.dates[n - 1]) : '')}</span>
                 <span class="pp-bt-days-what">${escapeHtml(what)}</span>${state}
@@ -16525,7 +16947,9 @@ function pickBatchPrintDays(castingId) {
         el.innerHTML = `<div class="pp-modal pp-bt-days-modal" role="dialog" aria-modal="true" aria-labelledby="pp-bt-days-title">
             <div class="pp-modal-header"><h2 id="pp-bt-days-title">Print batch tickets \u2014 Cast ${escapeHtml(String(casting.casting_number || ''))}</h2><button type="button" class="pp-modal-close" data-bt-days="cancel" aria-label="Close">&times;</button></div>
             <div class="pp-modal-body">
-                <p class="pp-bt-days-hint">This casting casts over ${dayNs.length} days. Every day is ticked. Untick a day to leave it out, for example when reprinting one day only.</p>
+                <p class="pp-bt-days-hint">${stillRight.length
+                    ? `The Casting Inventory changed after these tickets were printed. Only ${escapeHtml(dayList(changedDays))} ${changedDays.length === 1 ? 'is' : 'are'} affected, so only ${changedDays.length === 1 ? 'that day is' : 'those days are'} ticked. ${escapeHtml(dayList(stillRight))} still ${stillRight.length === 1 ? 'prints' : 'print'} the same: tick ${stillRight.length === 1 ? 'it' : 'them'} only if you want another copy.`
+                    : `This casting casts over ${dayNs.length} days. Every day is ticked. Untick a day to leave it out, for example when reprinting one day only.`}</p>
                 <div class="pp-bt-days-list">${rows}</div>
                 <p class="pp-bt-days-foot" data-bt-days-foot></p>
                 <div class="pp-modal-actions">
@@ -16547,6 +16971,7 @@ function pickBatchPrintDays(castingId) {
             foot.textContent = !t.length ? 'Tick at least one day.'
                 : !msOn() ? ''
                 : left.length ? `Releasability Board: Batching Sheets stays orange until Day ${left.join(' and Day ')} ${left.length === 1 ? 'is' : 'are'} printed too.`
+                : (stillRight.length && stillRight.some(n => !t.includes(n))) ? `Releasability Board: Batching Sheets turns green. ${dayList(stillRight.filter(n => !t.includes(n)))} did not change, no need to print ${stillRight.filter(n => !t.includes(n)).length === 1 ? 'it' : 'them'} again.`
                 : 'Releasability Board: Batching Sheets turns green, every day is printed.';
             foot.classList.toggle('pp-bt-days-foot-warn', !t.length || left.length > 0);
         };
