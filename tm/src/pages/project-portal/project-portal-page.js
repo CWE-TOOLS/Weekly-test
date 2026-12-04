@@ -151,7 +151,7 @@ import {
 } from '../../services/casting-layout-service.js';
 import { registerRefreshHandler, isPortalChange, isOwnSignal, signalInfo } from '../../services/supabase-service.js';
 // Type master list (2026-11-11): the job's types + totals above the castings; casting rows pick their type from it.
-import { initTypeMaster, loadTypeMaster, renderTypeMaster, refreshTypeMasterStatus, typeMasterActive, typeCellHtml, typeMasterOverCheck, typeMasterPasteCheck, typeMasterMissing, typeMasterEntries, typeMasterFillButtonHtml, typeMasterFill, TM_NEW } from './type-master.js?v=20261204-1';
+import { initTypeMaster, loadTypeMaster, renderTypeMaster, refreshTypeMasterStatus, typeMasterActive, typeCellHtml, typeMasterOverCheck, typeMasterPasteCheck, typeMasterMissing, typeMasterEntries, typeMasterFillButtonHtml, typeMasterFill, typeMasterKey, TM_NEW } from './type-master.js?v=20261204-2';
 import { initInventorySearch, renderInventorySearch } from './inventory-search.js?v=20261116-1';
 import '../../utils/number-wheel-guard.js';   // the mouse wheel must not change a focused hour box (user 2026-11-03)
 
@@ -8527,7 +8527,10 @@ const LIVE_TABLE_TABS = {
     casting_layout_positions: ['casting-layout'],
     job_memos: ['job-memos'],
     project_classroom_tasks: ['cr-notes'],
-    casting_milestones: ['approvals', 'cr-notes']
+    casting_milestones: ['approvals', 'cr-notes'],
+    // Not a table: the Cubic Calculator add-in (Fusion) announces the type master list it has just written
+    // (2026-12-04). The list lives on the Casting Inventory tab and feeds the type dropdowns of its castings.
+    type_master: ['castings']
 };
 const LIVE_TAB_LABELS = {
     info: 'Project Info', castings: 'Castings', optimizer: 'Optimizer Hours', staging: 'Staging', approvals: 'Releasability Approvals',
@@ -8535,6 +8538,7 @@ const LIVE_TAB_LABELS = {
     'batch-tickets': 'Batch Tickets', 'job-memos': 'Job Memos', 'cr-notes': 'Class Rooms', 'actual-labor': 'Actual Labor'
 };
 const liveReloadPending = new Set();   // tabs waiting for the user to stop typing
+let liveReloadNote = '';               // who it was, when the signal says so ("Fusion sent TA"), for the blue notice
 let liveReloadTimer = null;
 let liveReloadRunning = false;
 
@@ -8550,6 +8554,11 @@ async function handleLiveRefresh(last, payloads) {
         // Another job's save: skip when we can tell. Signals without a project are taken as ours.
         if (currentProjectNumber && info.project && String(info.project) !== String(currentProjectNumber)) continue;
         if (currentProjectNumber && !info.project && info.castingId && currentCastings.length && !currentCastings.some(c => c.id === info.castingId)) continue;
+        if (info.table === 'type_master') {
+            // Sent with the settings key that was written: another phase's list, or a test copy's, is not ours.
+            if (!currentProjectNumber || !info.project || (info.key && info.key !== typeMasterKey())) continue;
+            liveReloadNote = `Fusion sent ${String(info.type || 'a type').slice(0, 40)} to the type master list`;
+        }
         tables.add(info.table);
         if (info.table === 'casting_milestones') milestones = true;
     }
@@ -8643,7 +8652,9 @@ async function runLiveReload() {
             if (wanted.has(currentTab)) await liveReloadTab(currentTab);
         }
         const label = wanted.has('*') ? 'this job' : (LIVE_TAB_LABELS[currentTab] || 'this tab');
-        showToast(`Someone else updated ${label} — reloaded`, 'info', 4500);   // bigger + longer (see .pp-toast-info)
+        const fromFusion = liveReloadNote && wanted.size === 1 && (wanted.has('castings') || wanted.has('castings-data'));
+        showToast(fromFusion ? `${liveReloadNote} — reloaded` : `Someone else updated ${label} — reloaded`, 'info', 4500);   // bigger + longer (see .pp-toast-info)
+        liveReloadNote = '';
     } catch (err) {
         logger.warn('[live] reload failed', err);
     } finally {

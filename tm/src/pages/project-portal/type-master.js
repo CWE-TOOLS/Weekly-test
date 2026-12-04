@@ -33,6 +33,8 @@
  *    this same row (base_length, base_width, plus base_file / base_at = the Fusion file and the moment it was
  *    sent; a size typed by hand afterwards drops that note). The add-in can also add a type, start a list from
  *    the types already in the castings, and send Cu Ft / FF Sq Ft: it writes the master list and nothing else.
+ *    After writing it announces the list on the portal's refresh channel (table 'type_master' + the key), and an
+ *    open Casting Inventory tab of that job reloads by itself (handleLiveRefresh in project-portal-page.js).
  *
  * A phased job keeps one list PER PHASE (user rule 2026-11-11): the list, its counts, the dropdowns and the values
  * that follow across castings all stay inside the phase picked at the top of the portal.
@@ -251,6 +253,9 @@ function typesNotListed() {
  * Shown in the "panels in inventory" box.
  * @returns {string[]} the type names as typed in the castings
  */
+/** The settings key of the list on screen (job, or job + phase; the test site's own key there); null = none.
+ *  The page compares it with the key the Fusion add-in announces, so only the list it wrote reloads. */
+export function typeMasterKey() { return storeKey; }
 /** For the type search: the named types of the list with their totals ([] while the job has no list). */
 export function typeMasterEntries() { return typeMasterActive() ? named().map(e => ({ type: e.type, qty: e.qty })) : []; }
 /** A listed type that no casting row carries yet (remake rows count as carrying it). */
