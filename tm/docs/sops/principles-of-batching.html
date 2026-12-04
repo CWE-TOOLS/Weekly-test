@@ -11,7 +11,9 @@
   try {
     var realWsSend = window.WebSocket.prototype.send;
     window.WebSocket.prototype.send = function (data) {
-      if (typeof data === 'string' && /broadcast/.test(data) && /supabase\.co/i.test(String(this.url || ''))) { console.info('[test page] refresh signal not sent'); return; }
+      // Only the broadcast MESSAGES are dropped. The join message also carries the word (its config), and
+      // without the join this page would hear nothing, so match the event field itself (both wire formats).
+      if (typeof data === 'string' && /"event"\s*:\s*"broadcast"|,\s*"broadcast"\s*,\s*\{/.test(data) && /supabase\.co/i.test(String(this.url || ''))) { console.info('[test page] refresh signal not sent'); return; }
       return realWsSend.apply(this, arguments);
     };
   } catch (e) {}
