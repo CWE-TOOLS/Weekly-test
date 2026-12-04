@@ -28,7 +28,7 @@ import { EARLY_PRINT_NOTE, invEarlyMarksRows, withInvMark, printRebase } from '.
 import { escapeHtml } from '../../utils/security-utils.js';
 import { loadSettingRows } from '../../services/schedule-service.js';
 import { loadBatchRules, rulesSizing } from '../../services/batch-rules.js?v=20261125-1';
-import { LAYOUT_DAYS_PREFIX, resolveLayoutDays, layoutDaysSplit, castDayDates, inventoryRowsOfDay, batchDaysStamp } from '../../utils/layout-days.js';
+import { LAYOUT_DAYS_PREFIX, resolveLayoutDays, layoutDaysSplit, castDayDates, inventoryRowsOfDay, batchDaysStamp } from '../../utils/layout-days.js?v=20261203-1';
 import { logger } from '../../utils/logger.js';
 
 const $ = (id) => document.getElementById(id);

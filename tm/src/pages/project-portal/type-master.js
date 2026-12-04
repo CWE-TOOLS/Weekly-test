@@ -27,6 +27,13 @@
  *    The lock is this screen's own guard against a stray click or key, nothing is stored. Picking "Create a
  *    type" in a casting, or raising a total from the over-total question, still works while it is locked.
  *
+ *  - Base L / Base W (2026-12-04): the length and width of the part named BASE in the type's form, in inches. A new
+ *    input per type that lives on the master list ONLY: no casting row holds it, so nothing follows into the
+ *    castings and no print reads it. Typed here, or sent from Fusion by the Cubic Calculator add-in, which writes
+ *    this same row (base_length, base_width, plus base_file / base_at = the Fusion file and the moment it was
+ *    sent; a size typed by hand afterwards drops that note). The add-in can also add a type, start a list from
+ *    the types already in the castings, and send Cu Ft / FF Sq Ft: it writes the master list and nothing else.
+ *
  * A phased job keeps one list PER PHASE (user rule 2026-11-11): the list, its counts, the dropdowns and the values
  * that follow across castings all stay inside the phase picked at the top of the portal.
  *
@@ -47,6 +54,10 @@ const keyFor = (pn) => ((typeof window !== 'undefined' && window.__TYPE_MASTER_P
 export const TM_NEW = '__tm_new__';
 const SYNC_FIELDS = ['description', 'width', 'length', 'color_log_id', 'cu_ft', 'ff_sq_ft'];
 const NUM_FIELDS = new Set(['cu_ft', 'ff_sq_ft']);
+/** Base L / Base W: master list only (no casting column), text in inches like Width and Length. */
+const BASE_FIELDS = ['base_length', 'base_width'];
+/** Kept on an entry only when filled, so the lists that never use them are stored exactly as before. */
+const BASE_KEPT = ['base_length', 'base_width', 'base_file', 'base_at'];
 /** Fields no print depends on (not in INV_PRINT_FIELDS of the page): they follow into ready (final) castings too. */
 const FREE_FIELDS = new Set(['description']);
 const FIELD_WORDS = { description: 'Description', width: 'Width', length: 'Length', color_log_id: 'Color', cu_ft: 'Cu Ft', ff_sq_ft: 'FF Sq Ft' };
@@ -93,11 +104,13 @@ function cleanEntry(e) {
     const q = parseInt(e?.qty, 10);
     const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : null; };
     const txt = (v) => blank(v) ? null : String(v).trim();
-    return {
+    const out = {
         id: e?.id || newId(), type: blank(e?.type) ? '' : String(e.type).trim(), qty: Number.isFinite(q) && q >= 0 ? q : null,
         description: txt(e?.description), width: txt(e?.width), length: txt(e?.length), color_log_id: txt(e?.color_log_id),
         cu_ft: num(e?.cu_ft), ff_sq_ft: num(e?.ff_sq_ft)
     };
+    for (const f of BASE_KEPT) if (!blank(e?.[f])) out[f] = String(e[f]).trim();
+    return out;
 }
 const listOf = (value) => (value && Array.isArray(value.types) ? value.types : []).map(cleanEntry);
 
@@ -333,6 +346,20 @@ function actualSumHtml() {
         + (missing ? ` ${noCu ? `${plural(noCu, 'row')} without Cu Ft` : ''}${noCu && noFf ? ', ' : ''}${noFf ? `${plural(noFf, 'row')} without FF Sq Ft` : ''}: the total is incomplete.` : '');
     return `<span class="pp-tm-totalsum" title="${esc(tip)}">total ${n(cu)} cu ft \u00b7 ${n(ff)} ff sq ft${rmPcs ? ` \u00b7 incl. ${plural(rmPcs, 'remake')}` : ''}${missing ? ' <span class="pp-cast-card-count-warn">\u26A0 incomplete</span>' : ''}</span>`;
 }
+/** The hover text of a Base box: what it is, and where the size came from when Fusion sent it. */
+function baseTitle(e, f) {
+    let from = '';
+    if (!blank(e.base_at) || !blank(e.base_file)) {
+        const d = blank(e.base_at) ? null : new Date(e.base_at);
+        const when = d && !Number.isNaN(d.getTime()) ? d.toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+        from = ` Sent from Fusion (Cubic Calculator)${blank(e.base_file) ? '' : ': ' + e.base_file}${when ? ', ' + when : ''}.`;
+    }
+    return `${f === 'base_length' ? 'Length' : 'Width'} of the part named BASE in this type's form, in inches.${from} Kept on the master list only: the castings do not take it.`;
+}
+function baseInp(e, f, ph) {
+    const sent = !blank(e.base_at) || !blank(e.base_file);
+    return `<input type="text" class="pp-tm-in pp-tm-base${sent ? ' pp-tm-base-sent' : ''}" data-tm-field="${f}" maxlength="20" placeholder="${ph}" title="${esc(baseTitle(e, f))}" value="${esc(e[f] ?? '')}">`;
+}
 function rowHtml(e) {
     const inp = (f, extra, ph) => {
         const n = SYNC_FIELDS.includes(f) ? fieldNote(e, f) : { ph: '', title: '', off: false };
@@ -351,6 +378,8 @@ function rowHtml(e) {
         ${color}
         ${inp('cu_ft', 'type="number" step="any" min="0"', '0')}
         ${inp('ff_sq_ft', 'type="number" step="any" min="0"', '0')}
+        ${baseInp(e, 'base_length', 'Base L')}
+        ${baseInp(e, 'base_width', 'Base W')}
         <span class="pp-tm-status" data-tm-status>${statusHtml(e)}</span>
         <button type="button" class="pp-tm-del" data-tm="del" title="Take this type off the master list (casting rows keep it)" aria-label="Remove type">&times;</button>
     </div>`;
@@ -389,7 +418,7 @@ export function renderTypeMaster() {
     const body = !isOpen ? '' : `
         <div class="pp-tm-body">
             ${types.length ? '' : `<p class="pp-tm-hint">Enter every type of this ${scopeWord()} with the total quantity the ${scopeWord()} needs. <b>Type</b> and <b>Qty</b> are enough: the other boxes can be filled in later, here or in a casting. Once a type is on the list, the castings pick their types from it and a type can no longer go past its total by accident.</p>`}
-            ${types.length ? `<div class="pp-tm-row pp-tm-headrow"><span><input type="checkbox" class="pp-tm-tick" data-tm-tickall title="Tick every type / clear the ticks" aria-label="Tick every type"></span><span>Type</span><span>Qty</span><span>Description</span><span>Width</span><span>Length</span><span title="Projected square feet: Width x Length (inches) / 144 x Qty. Worked out by itself, nothing to type.">Proj Sq Ft</span><span>Color</span><span>Cu Ft</span><span>FF Sq Ft</span><span>In the castings</span><span></span></div>` : ''}
+            ${types.length ? `<div class="pp-tm-row pp-tm-headrow"><span><input type="checkbox" class="pp-tm-tick" data-tm-tickall title="Tick every type / clear the ticks" aria-label="Tick every type"></span><span>Type</span><span>Qty</span><span>Description</span><span>Width</span><span>Length</span><span title="Projected square feet: Width x Length (inches) / 144 x Qty. Worked out by itself, nothing to type.">Proj Sq Ft</span><span>Color</span><span>Cu Ft</span><span>FF Sq Ft</span><span title="Length of the part named BASE in the type's form, in inches. Typed here or sent from Fusion by the Cubic Calculator. Master list only.">Base L</span><span title="Width of the part named BASE in the type's form, in inches. Typed here or sent from Fusion by the Cubic Calculator. Master list only.">Base W</span><span>In the castings</span><span></span></div>` : ''}
             ${shown().map(rowHtml).join('')}
             <div class="pp-tm-tickbar" data-tm-tickbar hidden></div>
             <div class="pp-tm-actions">
@@ -717,6 +746,13 @@ async function commitMasterField(el) {
     if (f === 'qty') { const n = parseInt(el.value, 10); val = Number.isFinite(n) && n >= 0 ? n : null; el.value = val ?? ''; }
     else val = parseField(f, el.value);
     if (sameVal(before, val)) return;
+    if (BASE_FIELDS.includes(f)) {
+        // Master list only: no casting row holds a base size, so nothing follows. A size typed here is no longer
+        // "what Fusion sent", so the note of the file and the moment goes with it.
+        mutate(opSet(e.id, { [f]: val, base_file: null, base_at: null }, { ...e }));
+        row.querySelectorAll('.pp-tm-base').forEach(b => { b.classList.remove('pp-tm-base-sent'); b.title = baseTitle(e, b.dataset.tmField); });
+        return;
+    }
     mutate(opSet(e.id, { [f]: val }, { ...e }));
     if (f !== 'qty' && !blank(e.type)) await pushMasterField(e, f, before, val);
     refreshTypeMasterStatus();

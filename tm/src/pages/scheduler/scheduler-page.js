@@ -19,7 +19,7 @@ import {
 } from '../../services/schedule-service.js?v=20261103-1';
 import {
     DEPARTMENTS, DEPT_KEYS, TASKS, tasksForDept, teamAccepts, taskForPhase, SETTINGS_DEFAULTS, REVENUE_PER_HOUR, SCHEDULABLE_STATUSES, TEAM_DAY_LIMITS, teamOfDepartment, DEFAULT_CREW
-} from '../../config/scheduler-config.js?v=20261027-1';
+} from '../../config/scheduler-config.js?v=20261203-4';
 import { logger } from '../../utils/logger.js';
 import { getWeeklySource, setWeeklySource, resetWeeklySourceMemo, SOURCE_SCHEDULER, sourceLabel } from '../../services/weekly-source-service.js';
 import { fetchForProject as fetchStagingNotes, fetchForProjects as fetchStagingForProjects, upsertOne as saveStagingNote } from '../../services/task-descriptions-service.js?v=20261022-2';

@@ -6,6 +6,34 @@
   window.__TYPE_MASTER_PREFIX = 'type_master_test:';   // test-site master lists never become a real job's list
   window.__LAYOUT_DAYS_PREFIX = 'layout_days_test:';   // test-site cast-day splits never become a real casting's split
   window.__FINISHING_PRODUCTS_KEY = 'finishing_products_test';   // test-site product rates never become the shop's rates
+  // No refresh signal leaves this page: a live portal must never reload or show "updated by someone else"
+  // because of something tried here. (Signals coming IN still work.)
+  try {
+    var realWsSend = window.WebSocket.prototype.send;
+    window.WebSocket.prototype.send = function (data) {
+      if (typeof data === 'string' && /broadcast/.test(data) && /supabase\.co/i.test(String(this.url || ''))) { console.info('[test page] refresh signal not sent'); return; }
+      return realWsSend.apply(this, arguments);
+    };
+  } catch (e) {}
+  // A plant_schedule_settings write passes only when EVERY key it touches is a test-only key.
+  function testKeyOnly(url, method, body) {
+    var isTest = function (k) { return /^[a-z_]+_test(:|$)/.test(String(k === undefined || k === null ? '' : k)); };
+    var u = url; try { u = decodeURIComponent(url); } catch (e) {}
+    var m = u.match(/[?&]key=(eq|like)\.([^&]*)/);
+    if (m && !isTest(m[2])) return false;
+    if ((method === 'DELETE' || method === 'PATCH') && !m) return false;
+    if (body) {
+      try {
+        var j = JSON.parse(body); var rows = Array.isArray(j) ? j : [j];
+        for (var i = 0; i < rows.length; i++) {
+          if (!rows[i] || typeof rows[i] !== 'object') return false;
+          if (rows[i].key !== undefined && !isTest(rows[i].key)) return false;
+          if (method === 'POST' && rows[i].key === undefined) return false;
+        }
+      } catch (e) { return false; }
+    } else if (method === 'POST') return false;
+    return true;
+  }
   var realFetch = window.fetch.bind(window);
   var TEST_SHEET = '';
   var MILL_MOVES = [];   // preview only: [job, cast, day] Mill staging notes shown as Parts (the real rename runs after the sheet swap)   // set when this copy reads a different Google Sheet: it must not share the live cache
@@ -32,13 +60,10 @@
   function isWrite(url, method, body) {
     method = (method || 'GET').toUpperCase();
     if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
-    if (/\/rest\/v1\/project_crates/i.test(url)) return false;
-    if (/\/rest\/v1\/plant_schedule/i.test(url)) return false;
-    if (/\/rest\/v1\/finishing_map/i.test(url)) return false;   // the Finishing Map's own table (preview) — nothing else reads it   // the scheduler's own tables (preview) — nothing else reads them
-    if (/\/rest\/v1\/casting_milestones/i.test(url)) return false;   // board milestones + inventory lock save for real
+    if (/\/rest\/v1\/plant_schedule_settings/i.test(url) && testKeyOnly(url, method, String(body || ''))) return false;   // test-only keys
+    if (/\/rest\/v1\/casting_milestones/i.test(url) && (url + ' ' + String(body || '')).indexOf('1a836a86-2709-4447-b604-d8e8a887bd0b') >= 0) return false;   // board milestones + inventory lock save for real
     if (/1a836a86-2709-4447-b604-d8e8a887bd0b|7a0554ad-5beb-4b73-83d7-c775f8ceff10/i.test(url + ' ' + String(body || '')) && /\/rest\/v1\/(batch_tickets|project_castings|casting_inventory|casting_components)/i.test(url)) return false;   // 0860 "Test" casting: saves for real so live refresh can be tried
     if (/\/rest\/v1\/(sheets_cache|sheets_cache_status|rpc\/acquire_cache_update_lock|rpc\/release_cache_update_lock)/i.test(url)) return false;   // shared Google Sheets cache: same data whoever refreshes it; without this the board waits 30 s on a stale cache
-    if (/\/rest\/v1\/casting_components/i.test(url) && /"crate_id"/.test(String(body || ''))) return false;
     if (/\/rest\/v1\/(casting_inventory|casting_components)/i.test(url)) { var hay = url + ' ' + String(body || ''); for (var id in testRows) if (hay.indexOf(id) >= 0) return false; }   // rows of the "Test" casting
     return /\.supabase\.co\//i.test(url) || /sheets\.googleapis\.com|script\.google\.com/i.test(url);
   }
@@ -82,7 +107,7 @@
     var bar = document.createElement('div');
     bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#b91c1c;color:#fff;' +
       'font:700 13px/1.4 Segoe UI,Arial,sans-serif;padding:6px 14px;display:flex;gap:14px;justify-content:center;letter-spacing:.3px';
-    bar.innerHTML = '<span>TEST SITE — READ-ONLY, except crates, trucks, the Releasability milestones / inventory lock and job 0860 casting "Test": those save to the real portal so you can try them. The Type master list, the cast-day split of the Casting Layout and the finishing product rates save too, in test-only copies. Everything else resets on refresh.</span>' +
+    bar.innerHTML = '<span>TEST PAGE — nothing here saves to the real portal. Only the test-only copies save (Type master list, cast-day split, product rates) and job 0860 casting "Test". Everything else resets on refresh.</span>' +
       '<span id="ro-test-count" style="font-weight:400;opacity:.9">0 saves blocked</span>';
     document.body.appendChild(bar);
   });

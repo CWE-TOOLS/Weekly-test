@@ -188,13 +188,19 @@ export function inventoryRowsOfDay(invRows, cfg, nDays, day) {
 // Board "Batching Sheets" is green only when EVERY day that casts pieces has been printed; until then it is orange
 // and its note (the hover text on the board) says which day is printed and which is not. The note itself is the
 // record: the days already printed are read back from it when the next day is printed.
-/** "Batch tickets: Day 1 printed · Day 2 NOT printed yet" for the days that cast pieces. */
-export function batchDaysNote(printedDays, neededDays) {
-    const done = new Set(printedDays || []);
-    return 'Batch tickets: ' + (neededDays || []).map(n => done.has(n) ? `Day ${n} printed` : `Day ${n} NOT printed yet`).join(' \u00b7 ');
+/** "Batch tickets: Day 1 printed · Day 2 NOT printed yet" for the days that cast pieces.
+ *  A day in changedDays that is not printed reads "Day n CHANGED, print again" (2026-12-03): its tickets were printed,
+ *  then the Casting Inventory changed them. The other days of that casting stay "printed": they come out the same. */
+export function batchDaysNote(printedDays, neededDays, changedDays = []) {
+    const done = new Set(printedDays || []), changed = new Set(changedDays || []);
+    return 'Batch tickets: ' + (neededDays || []).map(n => done.has(n) ? `Day ${n} printed` : changed.has(n) ? `Day ${n} CHANGED, print again` : `Day ${n} NOT printed yet`).join(' \u00b7 ');
 }
 /** True for a note batchDaysNote wrote. */
-export function isBatchDaysNote(note) { return /^Batch tickets: Day \d+ (NOT )?printed/.test(String(note || '')); }
+export function isBatchDaysNote(note) { return /^Batch tickets: Day \d+ (NOT printed|printed|CHANGED)/.test(String(note || '')); }
+/** The days a batchDaysNote says changed after they were printed and are still to be printed again. */
+export function batchDaysChanged(note) {
+    return isBatchDaysNote(note) ? [...String(note).matchAll(/Day (\d+) CHANGED/g)].map(m => parseInt(m[1], 10)) : [];
+}
 /** The days a batchDaysNote says are printed. */
 export function batchDaysPrinted(note) {
     return isBatchDaysNote(note) ? [...String(note).matchAll(/Day (\d+) printed/g)].map(m => parseInt(m[1], 10)) : [];
@@ -214,5 +220,7 @@ export function batchDaysStamp(needed, printed, prev, unbatched = []) {
     const before = isBatchDaysNote(note) ? batchDaysPrinted(note)
         : (status === 'green' || (status === 'orange' && note === 'Printed before Casting Inventory was final')) ? (needed || []) : [];
     const done = new Set([...before, ...(printed || [])].filter(n => !(unbatched || []).includes(n)));
-    return (needed || []).every(n => done.has(n)) ? null : batchDaysNote([...done], needed);
+    // a changed day that is still not printed again keeps saying so (the whole casting changed = every day did)
+    const changed = isBatchDaysNote(note) ? batchDaysChanged(note) : (status === 'orange' && /^Casting Inventory changed after this was printed/.test(note)) ? (needed || []) : [];
+    return (needed || []).every(n => done.has(n)) ? null : batchDaysNote([...done], needed, changed);
 }

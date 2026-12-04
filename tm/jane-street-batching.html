@@ -6,6 +6,34 @@
   window.__TYPE_MASTER_PREFIX = 'type_master_test:';   // test-site master lists never become a real job's list
   window.__LAYOUT_DAYS_PREFIX = 'layout_days_test:';   // test-site cast-day splits never become a real casting's split
   window.__FINISHING_PRODUCTS_KEY = 'finishing_products_test';   // test-site product rates never become the shop's rates
+  // No refresh signal leaves this page: a live portal must never reload or show "updated by someone else"
+  // because of something tried here. (Signals coming IN still work.)
+  try {
+    var realWsSend = window.WebSocket.prototype.send;
+    window.WebSocket.prototype.send = function (data) {
+      if (typeof data === 'string' && /broadcast/.test(data) && /supabase\.co/i.test(String(this.url || ''))) { console.info('[test page] refresh signal not sent'); return; }
+      return realWsSend.apply(this, arguments);
+    };
+  } catch (e) {}
+  // A plant_schedule_settings write passes only when EVERY key it touches is a test-only key.
+  function testKeyOnly(url, method, body) {
+    var isTest = function (k) { return /^[a-z_]+_test(:|$)/.test(String(k === undefined || k === null ? '' : k)); };
+    var u = url; try { u = decodeURIComponent(url); } catch (e) {}
+    var m = u.match(/[?&]key=(eq|like)\.([^&]*)/);
+    if (m && !isTest(m[2])) return false;
+    if ((method === 'DELETE' || method === 'PATCH') && !m) return false;
+    if (body) {
+      try {
+        var j = JSON.parse(body); var rows = Array.isArray(j) ? j : [j];
+        for (var i = 0; i < rows.length; i++) {
+          if (!rows[i] || typeof rows[i] !== 'object') return false;
+          if (rows[i].key !== undefined && !isTest(rows[i].key)) return false;
+          if (method === 'POST' && rows[i].key === undefined) return false;
+        }
+      } catch (e) { return false; }
+    } else if (method === 'POST') return false;
+    return true;
+  }
   var realFetch = window.fetch.bind(window);
   var TEST_SHEET = '';
   var MILL_MOVES = [];   // preview only: [job, cast, day] Mill staging notes shown as Parts (the real rename runs after the sheet swap)   // set when this copy reads a different Google Sheet: it must not share the live cache
@@ -32,13 +60,10 @@
   function isWrite(url, method, body) {
     method = (method || 'GET').toUpperCase();
     if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
-    if (/\/rest\/v1\/project_crates/i.test(url)) return false;
-    if (/\/rest\/v1\/plant_schedule/i.test(url)) return false;
-    if (/\/rest\/v1\/finishing_map/i.test(url)) return false;   // the Finishing Map's own table (preview) — nothing else reads it   // the scheduler's own tables (preview) — nothing else reads them
-    if (/\/rest\/v1\/casting_milestones/i.test(url)) return false;   // board milestones + inventory lock save for real
+    if (/\/rest\/v1\/plant_schedule_settings/i.test(url) && testKeyOnly(url, method, String(body || ''))) return false;   // test-only keys
+    if (/\/rest\/v1\/casting_milestones/i.test(url) && (url + ' ' + String(body || '')).indexOf('1a836a86-2709-4447-b604-d8e8a887bd0b') >= 0) return false;   // board milestones + inventory lock save for real
     if (/1a836a86-2709-4447-b604-d8e8a887bd0b|7a0554ad-5beb-4b73-83d7-c775f8ceff10/i.test(url + ' ' + String(body || '')) && /\/rest\/v1\/(batch_tickets|project_castings|casting_inventory|casting_components)/i.test(url)) return false;   // 0860 "Test" casting: saves for real so live refresh can be tried
     if (/\/rest\/v1\/(sheets_cache|sheets_cache_status|rpc\/acquire_cache_update_lock|rpc\/release_cache_update_lock)/i.test(url)) return false;   // shared Google Sheets cache: same data whoever refreshes it; without this the board waits 30 s on a stale cache
-    if (/\/rest\/v1\/casting_components/i.test(url) && /"crate_id"/.test(String(body || ''))) return false;
     if (/\/rest\/v1\/(casting_inventory|casting_components)/i.test(url)) { var hay = url + ' ' + String(body || ''); for (var id in testRows) if (hay.indexOf(id) >= 0) return false; }   // rows of the "Test" casting
     return /\.supabase\.co\//i.test(url) || /sheets\.googleapis\.com|script\.google\.com/i.test(url);
   }
@@ -82,7 +107,7 @@
     var bar = document.createElement('div');
     bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#b91c1c;color:#fff;' +
       'font:700 13px/1.4 Segoe UI,Arial,sans-serif;padding:6px 14px;display:flex;gap:14px;justify-content:center;letter-spacing:.3px';
-    bar.innerHTML = '<span>TEST SITE — READ-ONLY, except crates, trucks, the Releasability milestones / inventory lock and job 0860 casting "Test": those save to the real portal so you can try them. The Type master list, the cast-day split of the Casting Layout and the finishing product rates save too, in test-only copies. Everything else resets on refresh.</span>' +
+    bar.innerHTML = '<span>TEST PAGE — nothing here saves to the real portal. Only the test-only copies save (Type master list, cast-day split, product rates) and job 0860 casting "Test". Everything else resets on refresh.</span>' +
       '<span id="ro-test-count" style="font-weight:400;opacity:.9">0 saves blocked</span>';
     document.body.appendChild(bar);
   });
@@ -171,6 +196,11 @@ button, select, input, textarea { font: inherit; }
 .field input[type=number], .field input[type=text], .field textarea, .field select { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; background: #fff; }
 .checks { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 12px; }
 .checks label { display: flex; align-items: center; gap: 6px; }
+.xtra { display: inline-block; background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; border-radius: 999px; padding: 0 8px; font-size: 11px; font-weight: 800; letter-spacing: .3px; white-space: nowrap; vertical-align: middle; }
+.xtra-box { display: inline-flex; border: 1px dashed #f59e0b; border-radius: 8px; padding: 2px 10px; }
+.xtra-box.on { background: #fef3c7; border-style: solid; }
+.xtra-sub { color: var(--muted); font-weight: 400; }
+tr.xtra-row td { background: #fffbeb; }
 .hint { color: var(--muted); font-size: 12px; margin-top: 4px; }
 .ctx { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; margin-bottom: 12px; }
 .ctx .big { font-size: 22px; font-weight: 800; }
@@ -460,7 +490,7 @@ function getColorLogSandLbs(colorLog) {
     return Number(sand.weight) * (TO_LBS[sand.unit || 'lbs'] || 1);
 }
 
-function buildBatchPlan({ totalCuFt, faceSqFt = 0, cuFtPer250 = 4.28, castMethod = 'sprayUp', colorLogSandLbs, manual, sizing }) {
+function buildBatchPlan({ totalCuFt, faceSqFt = 0, cuFtPer250 = 4.28, castMethod = 'sprayUp', colorLogSandLbs, manual, sizing, extraFace = false }) {
     const faceThicknessIn = sizing.faceThicknessIn > 0 ? sizing.faceThicknessIn : 3 / 16;
     const { batches, types: autoTypes, faceCuFt } = planBatches({
         totalCuFt, faceSqFt, cuFtPer250, castMethod, faceThicknessIn,
@@ -490,6 +520,15 @@ function buildBatchPlan({ totalCuFt, faceSqFt = 0, cuFtPer250 = 4.28, castMethod
         total: batches.length,
         type: types[idx] || 'firstBackUp'
     }));
+    // EXTRA FACE MIX (2026-12-03, ticked per ticket): one more Face Mix batch of the largest face size ON TOP of the
+    // plan, right behind the last Face Mix. It is not part of the hand-made type picks (those keep naming the plan's
+    // own batches, so they survive ticking and unticking) and is always a Face Mix.
+    if (extraFace && result.length) {
+        const lbs = sizesFor(sizing.face)[0];
+        const at = result.map(b => b.type).lastIndexOf('face') + 1;
+        result.splice(at, 0, { batchSandLbs: lbs, scaleFactor: colorLogSandLbs ? lbs / colorLogSandLbs : 0, cuFt: cuFtFor(lbs, cuFtPer250), type: 'face', extra: true });
+        result.forEach((b, i) => { b.num = i + 1; b.total = result.length; });
+    }
     return {
         batches: result,
         faceCuFt,
@@ -533,6 +572,7 @@ function emptyTicket(castingId) {
         batchedBy: '', notes: '', colorLogId: null,
         assignments: [],     // manual batch types: [{ batchLbs, type }] — the portal's batch_assignments format
         importedAt: null,    // ISO time of the last Import from Casting Inventory
+        extraFace: false,    // "Extra Face Mix batch" tick (2026-12-03) - kept in this page's stamp, like importedAt
         defaultsV: JOB_DEFAULTS_VERSION,   // job defaults version this ticket has had (saved tickets: from the stamp)
         _key: 'k' + (++ticketSeq), _fromDb: false
     };
@@ -547,6 +587,7 @@ function fromPortalForm(row) {
     const stamp = list.find(a => a && a.meta === META_TAG);
     t.importedAt = stamp?.importedAt || null;
     t.defaultsV = Number(stamp?.defaults) || 0;
+    t.extraFace = !!stamp?.extraFace;
     t.assignments = list.filter(a => a && a.batchLbs != null && a.type).map(a => ({ batchLbs: Number(a.batchLbs), type: a.type }));
     t._fromDb = true;
     return t;
@@ -557,7 +598,7 @@ function toPortalForm(t) {
     const out = { id: t.id };
     for (const f of TICKET_FIELDS) out[f] = t[f];
     out.batchAssignments = t.assignments.map(a => ({ batchLbs: a.batchLbs, type: a.type }));
-    if (t.importedAt || t.defaultsV) out.batchAssignments.push({ meta: META_TAG, importedAt: t.importedAt || null, defaults: t.defaultsV || 0 });
+    if (t.importedAt || t.defaultsV || t.extraFace) out.batchAssignments.push({ meta: META_TAG, importedAt: t.importedAt || null, defaults: t.defaultsV || 0, ...(t.extraFace ? { extraFace: true } : {}) });
     return out;
 }
 
@@ -714,7 +755,8 @@ function planFor(ticket, sizing = S.sizing) {
         castMethod: log.castMethod || 'sprayUp',
         colorLogSandLbs: sandLbs,
         manual: manualFor(ticket),
-        sizing
+        sizing,
+        extraFace: !!ticket.extraFace && sizing !== STANDARD_SIZING   // never in the "portal standard would be" comparison
     });
 }
 
@@ -1418,7 +1460,7 @@ function renderOverview() {
             rows += `<tr class="click${sel}" data-cast="${esc(c.id)}">
                 <td>${esc(c.casting_number)}</td><td>${esc(logById(t.colorLogId)?.name || '')}</td>
                 <td class="num">${roundSig(parseFloat(t.cuFt), 2)}</td>
-                <td class="num">${n.face}</td><td class="num">${n.firstBackUp}</td><td class="num">${n.finalBackUp}</td>
+                <td class="num">${plan.batches.some(b => b.extra) ? '<span class="xtra" title="Extra Face Mix batch ticked for this casting">incl. 1 extra</span> ' : ''}${n.face}</td><td class="num">${n.firstBackUp}</td><td class="num">${n.finalBackUp}</td>
                 <td class="num"><strong>${plan.batches.length}</strong></td>
                 <td class="num">${plan.totalSandLbs}</td>
                 <td style="color:var(--muted)">${std ? esc(describeSizes(std)) : ''}</td>
@@ -1601,6 +1643,7 @@ function renderForm(casting, ticket) {
         <div class="checks">
             ${chk('omitAggFinalBackup', 'Omit aggregate from Back Up mixes')}
             ${chk('omitFibersFace', 'Omit fibers from Face Mix')}
+            <span class="xtra-box${ticket.extraFace ? ' on' : ''}">${chk('extraFace', `Extra Face Mix batch <span class="xtra-sub">(1 more ${sizesFor(S.sizing.face)[0]} lb Face Mix on top of the plan)</span>`)}</span>
         </div>
         <div class="hint">Back up mixes on this job always get ADVA 0.5 oz and the color log's sand (no Cowbay). Job defaults: back up pigment reduction 0% and aggregate omitted from the back up mixes.</div>
         <div class="field" style="margin-top:12px"><label class="lbl">Notes (printed on every ticket)</label><textarea rows="2" data-f="notes">${esc(ticket.notes)}</textarea></div>
@@ -1623,15 +1666,19 @@ function renderPreview(casting, ticket) {
         ? `Face layer = ${roundSig(parseFloat(ticket.faceSqFt), 2)} sq ft × <strong style="color:#b91c1c">${formatThicknessIn(plan.faceThicknessIn)}</strong> thick = ${roundSig(plan.faceCuFt, 2)} cu ft. Everything behind the face is one back up layer (${TYPE_LABEL[S.sizing.backupType] || 'First Back Up'} on this job).`
         : (log.castMethod === 'directCast' ? 'Direct Cast: half the volume is Face Mix, half is Final Back Up.' : 'No face sq ft: first batch = Face Mix, everything else = FINAL Back Up.');
 
-    const assignRows = plan.batches.map((b, idx) => `
+    let pickIdx = -1;   // the hand picks name the plan's own batches only: the extra Face Mix is not one of them
+    const assignRows = plan.batches.map((b) => b.extra ? `
+        <tr class="xtra-row"><td><span class="dot ${b.type}"></span>${b.num}</td><td class="num">${b.batchSandLbs} lb</td><td class="num">${roundSig(b.cuFt, 2)}</td>
+        <td><strong>Face Mix</strong> <span class="xtra">EXTRA</span></td></tr>` : `
         <tr><td><span class="dot ${b.type}"></span>${b.num}</td><td class="num">${b.batchSandLbs} lb</td><td class="num">${roundSig(b.cuFt, 2)}</td>
-        <td><select data-assign="${idx}">${Object.entries(TYPE_LABEL).map(([k, v]) => `<option value="${k}"${k === b.type ? ' selected' : ''}>${v}</option>`).join('')}</select></td></tr>`).join('');
+        <td><select data-assign="${++pickIdx}">${Object.entries(TYPE_LABEL).map(([k, v]) => `<option value="${k}"${k === b.type ? ' selected' : ''}>${v}</option>`).join('')}</select></td></tr>`).join('');
+    const extra = plan.batches.find(b => b.extra) || null;
 
     const entries = printList(casting.id).map(t => ({ ticket: t, log: logById(t.colorLogId), plan: planFor(t) }));   // left-over tickets are not totalled
 
     el.innerHTML = `
         <div class="card">
-            <h2>Batch plan — ${esc(describeSizes(plan))}</h2>
+            <h2>Batch plan — ${esc(describeSizes(plan))}${extra ? ' <span class="xtra">incl. 1 EXTRA Face Mix</span>' : ''}</h2>
             <div class="summary">
                 <div class="stat"><div class="v">${plan.batches.length}</div><div class="l">Batches</div></div>
                 <div class="stat face"><div class="v">${n.face}</div><div class="l">Face Mix</div></div>
@@ -1641,6 +1688,7 @@ function renderPreview(casting, ticket) {
                 <div class="stat"><div class="v">${roundSig(plan.actualCuFt, 2)}</div><div class="l">Cu ft made (need ${roundSig(parseFloat(ticket.cuFt), 2)})</div></div>
             </div>
             <div class="hint">${faceNote} Batch yield: ${perSize}.
+                ${extra ? `<strong style="color:#b45309">Extra Face Mix batch ticked: batch ${extra.num} (${extra.batchSandLbs} lb, ${roundSig(extra.cuFt, 2)} cu ft) is on top of what the numbers call for.</strong>` : ''}
                 ${std && !isStandardSizing() ? `Portal standard would be <strong>${esc(describeSizes(std))}</strong> (${std.totalSandLbs} lb sand, ${roundSig(std.actualCuFt, 2)} cu ft).` : ''}</div>
         </div>
         <div class="two">
@@ -1687,7 +1735,7 @@ root.addEventListener('click', (e) => {
 - back up pigment reduction 0% and aggregate omitted from the back up mixes
 - Total Cu Ft and Face Sq Ft re-imported from the Casting Inventory
 
-The fibers option, notes and slump targets stay as they are.`)) return;
+The fibers option, the Extra Face Mix tick, notes and slump targets stay as they are.`)) return;
         applyJobDefaults(true);
         for (const list of S.tickets.values()) for (const t of list) if (t.assignments && t.assignments.length) { t.assignments = []; scheduleSave(t); }
         handleImport(true);      // re-imports and saves every casting, then reports
@@ -1719,13 +1767,13 @@ function onFieldChange(e) {
     if (el.dataset.assign != null) {
         const plan = planFor(ticket);
         // Store the whole batch list with its types, so the picks stay tied to exactly this list.
-        ticket.assignments = plan.batches.map((b, i) => ({ batchLbs: b.batchSandLbs, type: i === Number(el.dataset.assign) ? el.value : b.type }));
+        ticket.assignments = plan.batches.filter(b => !b.extra).map((b, i) => ({ batchLbs: b.batchSandLbs, type: i === Number(el.dataset.assign) ? el.value : b.type }));
         scheduleSave(ticket);
         renderOverview(); renderPreview(casting, ticket);
         return;
     }
     const f = el.dataset.f;
-    if (!f || !TICKET_FIELDS.includes(f)) return;
+    if (!f || !(TICKET_FIELDS.includes(f) || f === 'extraFace')) return;
     ticket[f] = el.type === 'checkbox' ? el.checked : el.value;
     scheduleSave(ticket);
     renderOverview(); renderPreview(casting, ticket);
