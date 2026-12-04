@@ -26,7 +26,9 @@
     window.WebSocket.prototype.send = function (data) {
       // Only the broadcast MESSAGES are dropped. The join message also carries the word (its config), and
       // without the join this page would hear nothing, so match the event field itself (both wire formats).
-      if (typeof data === 'string' && /"event"\s*:\s*"broadcast"|,\s*"broadcast"\s*,\s*\{/.test(data) && /supabase\.co/i.test(String(this.url || ''))) { console.info('[test page] refresh signal not sent'); return; }
+      // Once joined, the library sends a broadcast as a BINARY message (everything else it sends is text), so
+      // every non-text message to the portal's server is dropped too.
+      if (/supabase\.co/i.test(String(this.url || '')) && (typeof data !== 'string' || /"event"\s*:\s*"broadcast"|,\s*"broadcast"\s*,\s*\{/.test(data))) { console.info('[test page] refresh signal not sent'); return; }
       return realWsSend.apply(this, arguments);
     };
   } catch (e) {}
