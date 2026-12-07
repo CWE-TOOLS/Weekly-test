@@ -353,7 +353,8 @@ function buildMolds(components, offsetPerSide, bases = null) {
     if (!colorByType.has(typeKey)) {
       colorByType.set(typeKey, MOLD_COLORS[colorByType.size % MOLD_COLORS.length]);
     }
-    const rb = resolveBase(bases && bases[(c.type || '').trim() || typeKey], w, l);
+    const base = bases && bases[(c.type || '').trim() || typeKey];
+    const rb = resolveBase(base, w, l);
     const baseSet = !!(rb && !rb.bad);
     molds.push({
       componentId: c.id || null,
@@ -365,6 +366,7 @@ function buildMolds(components, offsetPerSide, bases = null) {
       outerW: baseSet ? rb.w : w + offsetPerSide * 2,
       outerL: baseSet ? rb.l : l + offsetPerSide * 2,
       baseSet,
+      baseMaster: baseSet && !!base.master,   // from the type master list: the tab names those in its own line
       baseBad: !!(rb && rb.bad)
     });
   });
@@ -918,7 +920,7 @@ export function renderCastingLayout({ container, errorEl, components, title, are
   if (errorEl) {
     const parts = [];
     if (staged.length > 0) parts.push(`${staged.length} mold(s) not on a table — drag them from the overflow strip onto a table, or click one to set its real base size.`);
-    const basesUsed = molds.filter(m => m.baseSet).length;
+    const basesUsed = molds.filter(m => m.baseSet && !m.baseMaster).length;
     if (basesUsed > 0) parts.push(`${basesUsed} form(s) drawn at a custom base size.`);
     if (clashes.length > 0) parts.push(`${clashes.length} form(s) sit on top of the other job's forms (red outline) — move them, or pick the other side.`);
     if (oversize.length > 0) parts.push(`${oversize.length} form(s) hang past a table edge (dashed orange) — oversize placement, confirmed on the drag.`);

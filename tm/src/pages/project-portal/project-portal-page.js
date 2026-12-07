@@ -6777,15 +6777,15 @@ function clBadBases() {
 }
 /** A line above the drawing: which forms are drawn at the master's base size, and which base sizes were refused. */
 function renderClayBaseNote() {
-    const card = document.getElementById('pp-clay-card');
-    if (!card || !card.parentNode) return;
+    const anchor = document.getElementById('pp-clay-error');
+    if (!anchor) return;
     let el = document.getElementById('pp-clay-base-note');
     const eff = clOwnBases() || {};
     const bad = layoutConditionOf(clSelectedCastingId) ? [] : clBadBases();
     const badTypes = new Set(bad.map(x => x.split(':')[0]));
     const used = layoutConditionOf(clSelectedCastingId) ? [] : Object.entries(eff).filter(([t, b]) => b.master && !badTypes.has(t));
     if (!used.length && !bad.length) { if (el) el.remove(); return; }
-    if (!el) { el = document.createElement('div'); el.id = 'pp-clay-base-note'; el.className = 'pp-clay-base-note'; card.parentNode.insertBefore(el, card); }
+    if (!el) { el = document.createElement('div'); el.id = 'pp-clay-base-note'; el.className = 'pp-clay-base-note'; anchor.insertAdjacentElement('afterend', el); }
     el.innerHTML = (used.length ? `<span class="pp-clay-base-used" title="Base L / Base W of the type master list (Casting Inventory tab). These forms are drawn at the real base size: the mold offset is not added, the space between forms still is.">Base sizes from the type master list: ${used.map(([t, b]) => `<b>${escapeHtml(t)}</b> ${escapeHtml(baseWords(b))}`).join(' · ')} — no mold offset on these</span>` : '')
         + (bad.length ? `<span class="pp-clay-base-bad" title="A base cannot be smaller than the concrete it holds: the wrong part was measured, or a size was mistyped. Correct Base L / Base W on the type master list (Casting Inventory tab). Until then these forms are drawn at inventory size + mold offset.">BASE SIZE NOT USED — ${bad.map(escapeHtml).join(' · ')}. Drawn at inventory size + mold offset; correct it on the type master list.</span>` : '');
 }
@@ -7814,7 +7814,9 @@ async function deriveLayoutBaseMilestones() {
             const asPrinted = rec && typeof rec.fp === 'string' ? rec.fp : '';
             const now = layoutBaseFingerprint(c.id, bases.get(c.id));
             if (r.status === MS.GREEN && now !== asPrinted) {
-                if (rec && rec.flagged === now) continue;            // told once for these sizes: a green since then was set by a person
+                // Told once for these sizes: a green that came AFTER the telling was set by a person and stays. A green from
+                // before it means our orange never reached the database (connection lost): it is told again.
+                if (rec && rec.flagged === now && Date.parse(r.updated_at || '') > Date.parse(rec.flaggedAt || '')) continue;
                 await msSet(c.id, 'Casting Layout', MS.ORANGE, { note: BASE_CHANGED_NOTE });
                 await setSettingRow(key, { fp: asPrinted, at: rec?.at || null, flagged: now, flaggedAt: new Date().toISOString() });
                 showToast(`${msCastName(c.id)}: base size entered or changed after the casting layout was printed — Casting Layout is orange until it is printed again.`, 'warning', 9000);
