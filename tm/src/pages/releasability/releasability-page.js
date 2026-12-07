@@ -36,7 +36,7 @@ import {
   STATUS,
   STATUS_DISPLAY
 } from '../../config/releasability-config.js?v=20261119-1';
-import { renderReleasabilityGrid, getUniqueDepartments, setProjectActions, groupProjectsByWeek, getWeekRange, setMilestoneLookup, toggleColumnFold } from './releasability-grid.js?v=20261119-1';
+import { renderReleasabilityGrid, getUniqueDepartments, setProjectActions, groupProjectsByWeek, getWeekRange, setMilestoneLookup, toggleColumnFold, WEEKS_AHEAD_TARGET, weeksAheadOfNow } from './releasability-grid.js?v=20261207-3';
 import { loadAllMilestones, saveMilestone } from '../../services/milestones-service.js';
 
 /** Pull the portal's milestone rows and index them by casting for the grid (AUTO columns). */
@@ -658,6 +658,17 @@ function openWeekSelectionModal({ title = 'Print', confirmLabel = 'Print Selecte
   // Default selection: next month's weeks only
   const defaultSelectedGroup = nextMonthKey;
 
+  // 2026-12-07: the weeks the board paints navy ("4 WEEKS AHEAD", the four weeks after the current one) can be
+  // picked in one click. Same rule as the board: WEEKS_AHEAD_TARGET / weeksAheadOfNow in releasability-grid.js.
+  const isAheadWeek = (key) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return false;
+    const n = weeksAheadOfNow(key);
+    return n !== null && n >= 1 && n <= WEEKS_AHEAD_TARGET;
+  };
+  const aheadTag = (key) => isAheadWeek(key)
+    ? `<span title="One of the ${WEEKS_AHEAD_TARGET} weeks after the current week: the navy weeks on the board" style="background: #1E3A8A; color: #fff; border-radius: 999px; padding: 1px 7px; font-size: 10px; font-weight: 700; letter-spacing: .3px;">${WEEKS_AHEAD_TARGET} WEEKS AHEAD \u00b7 ${weeksAheadOfNow(key)} of ${WEEKS_AHEAD_TARGET}</span>`
+    : '';
+
   // Build group HTML — collapsible sections with master checkbox.
   // By default, only the next-month group is checked and auto-expanded.
   const groupsHTML = Array.from(groups.entries()).map(([groupKey, group]) => {
@@ -668,6 +679,7 @@ function openWeekSelectionModal({ title = 'Print', confirmLabel = 'Print Selecte
       <label class="print-week-row" data-week="${key}" data-group="${groupKey}" style="display: flex; align-items: center; padding: 6px 8px 6px 32px; cursor: pointer; gap: 8px; font-size: 13px; color: #333;">
         <input type="checkbox" value="${key}"${isDefaultSelected ? ' checked' : ''} style="margin: 0;" />
         <span style="flex: 1;">${getWeekLabel(key)}</span>
+        ${aheadTag(key)}
         <span style="color: #999; font-size: 11px;">(${(projectsByWeek[key] || []).length})</span>
       </label>
     `).join('');
@@ -690,7 +702,7 @@ function openWeekSelectionModal({ title = 'Print', confirmLabel = 'Print Selecte
   const modal = document.createElement('div');
   modal.className = 'modal';
   modal.innerHTML = `
-    <div class="modal-content" style="max-width: 460px;">
+    <div class="modal-content" style="max-width: 500px;">
       <div class="modal-header">
         <h2>${title}</h2>
         <button class="modal-close">&times;</button>
@@ -707,6 +719,7 @@ function openWeekSelectionModal({ title = 'Print', confirmLabel = 'Print Selecte
         <div style="display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap;">
           <button class="print-preset" data-preset="next-month" style="padding: 6px 12px; border: 1px solid #2563eb; border-radius: 999px; background: #2563eb; color: white; cursor: pointer; font-size: 12px; font-weight: 500;">Next Month</button>
           <button class="print-preset" data-preset="current-month" style="padding: 6px 12px; border: 1px solid #ccc; border-radius: 999px; background: white; color: #333; cursor: pointer; font-size: 12px; font-weight: 500;">Current Month</button>
+          <button class="print-preset" data-preset="weeks-ahead" title="The ${WEEKS_AHEAD_TARGET} weeks after the current week: the navy weeks on the board" style="padding: 6px 12px; border: 1px solid #1E3A8A; border-radius: 999px; background: white; color: #1E3A8A; cursor: pointer; font-size: 12px; font-weight: 700;">${WEEKS_AHEAD_TARGET} Weeks Ahead</button>
           <button class="print-preset" data-preset="all" style="padding: 6px 12px; border: 1px solid #ccc; border-radius: 999px; background: white; color: #333; cursor: pointer; font-size: 12px; font-weight: 500;">All</button>
           <button class="print-preset" data-preset="none" style="padding: 6px 12px; border: 1px solid #ccc; border-radius: 999px; background: white; color: #333; cursor: pointer; font-size: 12px; font-weight: 500;">None</button>
         </div>
@@ -832,6 +845,14 @@ function openWeekSelectionModal({ title = 'Print', confirmLabel = 'Print Selecte
         allCbs.forEach(cb => {
           const row = cb.closest('.print-week-row');
           cb.checked = row.dataset.group === nextMonthKey;
+        });
+      } else if (preset === 'weeks-ahead') {
+        allCbs.forEach(cb => { cb.checked = isAheadWeek(cb.value); });
+        // open the months that hold a ticked week, so what will print can be seen
+        modal.querySelectorAll('.print-group').forEach(group => {
+          if (!group.querySelector('.print-week-row input[type="checkbox"]:checked')) return;
+          group.querySelector('.print-group-body').style.display = 'block';
+          group.querySelector('.print-group-toggle').style.transform = 'rotate(90deg)';
         });
       }
       syncAllMasters();

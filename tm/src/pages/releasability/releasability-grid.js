@@ -300,14 +300,14 @@ function createWeekSection(week, projects) {
 }
 
 /** How many weeks ahead the board chases (the four weeks after the current one). */
-const WEEKS_AHEAD_TARGET = 4;
+export const WEEKS_AHEAD_TARGET = 4;
 
 /**
  * Whole weeks between the current week and a week on the board: 0 = this week, 1 = next week, -1 = last week.
  * @param {string} weekMonday - Monday date in YYYY-MM-DD format
  * @returns {number|null} null when the text is not a date
  */
-function weeksAheadOfNow(weekMonday) {
+export function weeksAheadOfNow(weekMonday) {
   const monday = parseLocalDate(weekMonday);
   if (!monday || isNaN(monday.getTime())) return null;
   const thisMonday = getMonday(new Date());
