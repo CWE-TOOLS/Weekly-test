@@ -129,8 +129,8 @@ import {
     deleteClassroomTask,
     setClassroomTasksOrder
 } from '../../services/classroom-tasks-service.js';
-import { renderCastingLayout, computeLayoutRects, parseDimension, tableBlockRects, CASTING_AREAS } from './casting-layout.js?v=20261112-1';
-import { attachLayoutDrag } from './casting-layout-drag.js?v=20261120-1';
+import { renderCastingLayout, computeLayoutRects, parseDimension, resolveBase, tableBlockRects, CASTING_AREAS } from './casting-layout.js?v=20261207-1';
+import { attachLayoutDrag } from './casting-layout-drag.js?v=20261207-1';
 import { LAYOUT_DAYS_PREFIX, normLayoutDays, resolveLayoutDays, layoutDayRows, layoutDaysEmpty, layoutDaysCanon, castDayDates, layoutDayOf, layoutDaysSplit, layoutDaySide, placeKeys, inventoryPieceRows, inventoryRowsOfDay, batchDaysStamp, batchDaysPrinted, batchDaysNote, batchDaysChanged } from '../../utils/layout-days.js?v=20261203-1';
 import { REPAIR_KIT_PREFIX, REPAIR_KIT_LABEL, normRepairKit, repairKitStates, repairKitAfterClick, repairKitAfterPrint, repairKitToStore } from '../../utils/repair-kit.js?v=20261125-7';
 import { activateJigListTab } from './jig-list.js?v=20261124-2';
@@ -151,7 +151,7 @@ import {
 } from '../../services/casting-layout-service.js';
 import { registerRefreshHandler, isPortalChange, isOwnSignal, signalInfo } from '../../services/supabase-service.js';
 // Type master list (2026-11-11): the job's types + totals above the castings; casting rows pick their type from it.
-import { initTypeMaster, loadTypeMaster, renderTypeMaster, refreshTypeMasterStatus, typeMasterActive, typeCellHtml, typeMasterOverCheck, typeMasterPasteCheck, typeMasterMissing, typeMasterEntries, typeMasterFillButtonHtml, typeMasterFill, typeMasterKey, TM_NEW } from './type-master.js?v=20261204-2';
+import { initTypeMaster, loadTypeMaster, renderTypeMaster, refreshTypeMasterStatus, typeMasterActive, typeCellHtml, typeMasterOverCheck, typeMasterPasteCheck, typeMasterMissing, typeMasterEntries, typeMasterFillButtonHtml, typeMasterFill, typeMasterKey, typeMasterNewerPillHtml, loadTypeMasterBases, TM_NEW } from './type-master.js?v=20261207-1';
 import { initInventorySearch, renderInventorySearch } from './inventory-search.js?v=20261116-1';
 import '../../utils/number-wheel-guard.js';   // the mouse wheel must not change a focused hour box (user 2026-11-03)
 
@@ -1297,6 +1297,8 @@ async function loadAndRenderCastings() {
     loadWeeklyCastDates(castDayFor).then(async () => {
         if (currentProjectNumber !== castDayFor) return;
         refreshCastDayOnCards();
+        refreshTypeMasterStatus();        // the "newer values" pill is not shown on a casting whose cast day has passed
+        scheduleLayoutBaseDerive(400);    // a printed layout whose base sizes arrived or changed since: orange (2026-12-07)
         // castings with 2+ cast days get their Day columns (2026-11-20); never redrawn under someone who is typing
         const changed = await loadCastDaysCfgs();
         if (currentProjectNumber !== castDayFor) return;
@@ -1553,6 +1555,7 @@ function renderCastingCard(c) {
                 ${castDaysPillHtml(c, items)}
                 <span class="pp-cast-card-count">${countLabel}</span>
                 ${castingProjPillHtml(items)}
+                <span class="pp-cast-card-newer-slot" data-tm-newer-slot="${escapeAttr(c.id)}">${typeMasterNewerPillHtml(c.id)}</span>
                 <div class="pp-cast-card-actions">
                     <button class="pp-row-btn pp-row-btn-word" data-action="copy-components" type="button" ${copyDisabled ? 'disabled' : ''} title="${escapeAttr(copyTitle)}">${copyLabel}</button>
                     ${cutBtn}
@@ -6728,6 +6731,64 @@ let clFitInfo = null;         // { placed, total, clashes } from the last draw o
 const CL_BASES_PREFIX = 'layout_bases:';
 let clBases = {};
 let clBasesOthers = new Map();   // castingId -> bases of the other castings of the cast day (their estimates use them too)
+// ---- Base sizes from the TYPE MASTER LIST (2026-12-07) ----
+// user: "if the casting layout is being done with no base dims (prior to 3d form work completion) than the casting
+// layout takes into account the L and W dims as normal, however if the base dims exist then the casting layout takes
+// into account only the actual base dims ... it will ignore the 'mold offset' and only honor the 'space between
+// forms'". Base L / Base W of the type (typed on the master list or sent from Fusion by the Cubic Calculator) win
+// over a size typed here; a size typed here still counts for a type the master has none for. Read fresh from the
+// lists whenever the tab loads a casting, for this casting and for the other castings of its cast day.
+let clMasterBases = new Map();   // castingId -> Map(type in lower case -> { length, width } as typed / sent)
+const clMasterRef = (c) => ({ id: c.id, project_number: currentProjectNumber, phase_id: c.phase_id || null, phased: !!currentPhasesEnabled });
+async function loadMasterBasesInto(refs) {
+    if (!refs.length) return;
+    try { for (const [id, m] of await loadTypeMasterBases(refs)) clMasterBases.set(id, m); }
+    catch (e) { logger.warn('[project-portal] master base sizes unavailable', e); }
+}
+/** The base sizes one casting's forms are drawn with, by type: the master's (auto: long side along the panel's long
+ *  side, refused when smaller than the panel), else the one typed on this tab. null = none. */
+function clEffBases(castingId, components, hand) {
+    const master = clMasterBases.get(castingId);
+    const out = { ...(hand || {}) };
+    if (master && master.size) for (const c of components || []) {
+        const type = (c.type || '').trim();
+        if (!type || (out[type] && out[type].master)) continue;
+        const m = master.get(type.toLowerCase());
+        if (!m) continue;
+        const l = parseDimension(m.length), w = parseDimension(m.width);
+        if (l > 0 && w > 0) out[type] = { w, l, auto: true, master: true };
+    }
+    return Object.keys(out).length ? out : null;
+}
+function clOwnBases() { return clEffBases(clSelectedCastingId, currentCastingComponents.get(clSelectedCastingId) || [], clBases); }
+const baseWords = (b) => b.master ? `${inchesText(Math.max(b.w, b.l))}×${inchesText(Math.min(b.w, b.l))}″` : `${inchesText(b.w)}×${inchesText(b.l)}″`;
+/** Master base sizes that cannot be used on this casting: smaller than the panel they have to hold. */
+function clBadBases() {
+    const eff = clOwnBases() || {}, bad = new Map();
+    for (const c of currentCastingComponents.get(clSelectedCastingId) || []) {
+        const t = (c.type || '').trim(), b = eff[t];
+        if (!b || !b.master || bad.has(t)) continue;
+        const w = parseDimension(c.width), l = parseDimension(c.length);
+        if (!(w > 0 && l > 0)) continue;
+        const r = resolveBase(b, w, l);
+        if (r && r.bad) bad.set(t, `${t}: base ${baseWords(b)} is smaller than the panel ${inchesText(Math.max(w, l))}×${inchesText(Math.min(w, l))}″`);
+    }
+    return [...bad.values()];
+}
+/** A line above the drawing: which forms are drawn at the master's base size, and which base sizes were refused. */
+function renderClayBaseNote() {
+    const card = document.getElementById('pp-clay-card');
+    if (!card || !card.parentNode) return;
+    let el = document.getElementById('pp-clay-base-note');
+    const eff = clOwnBases() || {};
+    const bad = layoutConditionOf(clSelectedCastingId) ? [] : clBadBases();
+    const badTypes = new Set(bad.map(x => x.split(':')[0]));
+    const used = layoutConditionOf(clSelectedCastingId) ? [] : Object.entries(eff).filter(([t, b]) => b.master && !badTypes.has(t));
+    if (!used.length && !bad.length) { if (el) el.remove(); return; }
+    if (!el) { el = document.createElement('div'); el.id = 'pp-clay-base-note'; el.className = 'pp-clay-base-note'; card.parentNode.insertBefore(el, card); }
+    el.innerHTML = (used.length ? `<span class="pp-clay-base-used" title="Base L / Base W of the type master list (Casting Inventory tab). These forms are drawn at the real base size: the mold offset is not added, the space between forms still is.">Base sizes from the type master list: ${used.map(([t, b]) => `<b>${escapeHtml(t)}</b> ${escapeHtml(baseWords(b))}`).join(' · ')} — no mold offset on these</span>` : '')
+        + (bad.length ? `<span class="pp-clay-base-bad" title="A base cannot be smaller than the concrete it holds: the wrong part was measured, or a size was mistyped. Correct Base L / Base W on the type master list (Casting Inventory tab). Until then these forms are drawn at inventory size + mold offset.">BASE SIZE NOT USED — ${bad.map(escapeHtml).join(' · ')}. Drawn at inventory size + mold offset; correct it on the type master list.</span>` : '');
+}
 async function loadLayoutBasesFor(ids) {
     const out = new Map();
     if (!ids.length) return out;
@@ -6748,6 +6809,12 @@ function openBaseModal(rec) {
     const mold = rec && rec.mold;
     const type = (mold?.type || '').trim() || (mold?.label || '').trim();
     if (!type) return;
+    const fromMaster = (clOwnBases() || {})[type];
+    if (fromMaster && fromMaster.master) {
+        // the master's size wins: it is changed there, for every casting of the type at once
+        showToast(`${type}: the base size comes from the type master list (${baseWords(fromMaster)}). Change Base L / Base W there (Casting Inventory tab).`, 'info', 7000);
+        return;
+    }
     clBaseModalType = type;
     const comps = currentCastingComponents.get(clSelectedCastingId) || [];
     const n = comps.filter(c => ((c.type || '').trim() || (c.panel_id || '').trim()) === type).length;
@@ -6846,16 +6913,22 @@ function checkFitment() {
     let comps = components;
     const lines = [];
     for (const area of sides) {
-        const r = computeLayoutRects({ components: comps, area, offsetPerSide: clOffsetPerSide, gapBetween: clGapBetween, positions: null, blocked: clBlockedFor(area), bases: clBases });
+        const r = computeLayoutRects({ components: comps, area, offsetPerSide: clOffsetPerSide, gapBetween: clGapBetween, positions: null, blocked: clBlockedFor(area), bases: clOwnBases() });
         const total = r.placed.length + r.staged.length;
         lines.push(`Side ${area}: ${r.placed.length} of ${total} fit${r.staged.length ? ` — ${r.staged.length} overflow` : ''}`);
         const left = new Set(r.staged.map(x => x.componentId));
         comps = comps.filter(c => left.has(c.id));
         if (!comps.length) break;
     }
-    const nBases = Object.keys(clBases).length;
-    const msg = `Check fitment${clMultiDay() ? ` (Day ${clDayN} · ${clDayLabel(clDateNow())}, ${components.length} form${components.length === 1 ? '' : 's'})` : ''} — auto-pack${nBases ? ` with ${nBases} custom base size${nBases === 1 ? '' : 's'}` : ' at inventory size + offset'}, around the other jobs' forms: ${lines.join(' · ')}.`
-        + (nBases ? ` Custom bases: ${Object.entries(clBases).map(([t, b]) => `${t} ${inchesText(b.w)}×${inchesText(b.l)}″`).join(', ')}.` : '');
+    const eff = clOwnBases() || {};
+    const badNow = clBadBases(), badTypes = new Set(badNow.map(x => x.split(':')[0]));
+    const fromMaster = Object.entries(eff).filter(([t, b]) => b.master && !badTypes.has(t)), custom = Object.entries(eff).filter(([, b]) => !b.master);
+    const how = [fromMaster.length ? `${fromMaster.length} base size${fromMaster.length === 1 ? '' : 's'} from the type master list (no mold offset on those)` : '',
+                 custom.length ? `${custom.length} custom base size${custom.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
+    const msg = `Check fitment${clMultiDay() ? ` (Day ${clDayN} · ${clDayLabel(clDateNow())}, ${components.length} form${components.length === 1 ? '' : 's'})` : ''} — auto-pack${how ? ` with ${how}` : ' at inventory size + offset'}, around the other jobs' forms: ${lines.join(' · ')}.`
+        + (fromMaster.length ? ` Master bases: ${fromMaster.map(([t, b]) => `${t} ${baseWords(b)}`).join(', ')}.` : '')
+        + (custom.length ? ` Custom bases: ${custom.map(([t, b]) => `${t} ${baseWords(b)}`).join(', ')}.` : '')
+        + (badNow.length ? ` BASE SIZE NOT USED: ${badNow.join('; ')}.` : '');
     if (out) out.textContent = msg;
     showToast(lines.join(' · '), 'info', 6000);
 }
@@ -7158,6 +7231,8 @@ async function loadCastDayContext() {
         ]);
         const posBy = new Map(sided.map((o, i) => [o.id, posList[i] || []]));
         clBasesOthers = await loadLayoutBasesFor(sided.map(o => o.id));
+        // their base sizes from their own type master lists (other jobs included): the room they take is the real one
+        await loadMasterBasesInto(sided.map(o => ({ id: o.id })));
         for (const o of others) {
             if (!o.id) continue;
             o.cond = condBy.get(o.id) || null;
@@ -7202,7 +7277,7 @@ function clBlockedFor(area) {
         if (o.cond || !o.components.length) continue;
         const label = clShortLabel(o);
         let comps = o.components;
-        const common = { offsetPerSide: clOffsetPerSide, gapBetween: clGapBetween, positions: o.positions, bases: clBasesOthers.get(o.id) || null };
+        const common = { offsetPerSide: clOffsetPerSide, gapBetween: clGapBetween, positions: o.positions, bases: clEffBases(o.id, o.components, clBasesOthers.get(o.id)) };
         if (o.casting_side === 'AB') {
             // Both sides: their Side B is packed first, the leftover continues on Side A (this tab's own rule).
             const rB = computeLayoutRects({ ...common, components: comps, area: 'B', blocked: area === 'B' ? out.slice() : clBlockedCondOnly('B') });
@@ -7443,6 +7518,9 @@ async function loadLayoutPositionsForSelected() {
             ? await loadLayoutPositions(clSelectedCastingId)
             : [];
         clBases = clSelectedCastingId ? ((await loadLayoutBasesFor([clSelectedCastingId])).get(clSelectedCastingId) || {}) : {};
+        const ownCasting = currentCastings.find(c => c.id === clSelectedCastingId);
+        if (ownCasting) await loadMasterBasesInto([clMasterRef(ownCasting)]);
+        scheduleLayoutBaseDerive(900);
         if (clDaysFor !== clSelectedCastingId) { clDaysFor = clSelectedCastingId; clDayN = 1; }
         if (clSelectedCastingId && currentCastingInventoryLoadedFor !== currentProjectNumber) await loadAllInventoryForCurrentProject();   // the split is read against the inventory
         // the Casting Inventory and Tracking read the same split; a failed read keeps the copy in memory (and says so)
@@ -7477,7 +7555,7 @@ function renderCastingLayoutTab() {
     const cardB = document.createElement('div'); cardB.className = 'pp-clay-card-side'; cardB.dataset.side = 'B';
     card.append(cardA, cardB);
     const quiet = document.createElement('div');
-    const common = { offsetPerSide: clOffsetPerSide, gapBetween: clGapBetween, positions: clPositionsOf(components), title, bases: clBases };
+    const common = { offsetPerSide: clOffsetPerSide, gapBetween: clGapBetween, positions: clPositionsOf(components), title, bases: clOwnBases() };
     const ownCond = layoutConditionOf(clSelectedCastingId);
     if (ownCond) {
         // Special condition (2026-11-12): the forms are not laid out on the tables. Both sides draw the tables only:
@@ -7528,6 +7606,7 @@ function renderCastingLayoutTab() {
     } else clFitInfo = null;
     // Cast days: what did not fit today can be sent to the next day; the bubbles are drop targets for single forms.
     clOverflowIds = ownHandles.length ? (ownHandles[ownHandles.length - 1].staged || []).map(r => r.componentId).filter(Boolean) : [];
+    renderClayBaseNote();
     renderClayDays();
     fitClayCard();               // the day row changes how much room is left under it
     renderClayFloat();
@@ -7665,7 +7744,91 @@ Print a SPECIAL CONDITION NOTICE for the job folder instead?`)) printLayoutCondi
     }
     if (!document.querySelector('#pp-clay-card svg')) { alert('No layout to print yet.'); return; }
     if (!(await printGate([clSelectedCastingId], 'Casting Layout'))) return;
-    if (printCastingLayoutNow() !== false) stampPrinted([clSelectedCastingId], 'Casting Layout');
+    if (printCastingLayoutNow() !== false) { stampPrinted([clSelectedCastingId], 'Casting Layout'); saveLayoutPrintRecord(clSelectedCastingId); }
+}
+
+// ---- The Casting Layout step follows the base sizes (2026-12-07) ----
+// user: "if the casting layout is printed then base dims are entered after i need the RB to go orange until printed
+// with base dims". The print remembers the master base sizes of the casting's types in a settings row of its own
+// ("layout_print:<castingId>" = { fp, at }); a layout printed before this existed has no row and counts as printed
+// with no base size at all. Whenever the job is opened here (Casting Inventory or Casting Layout tab, also the reload
+// after a Fusion send), each printed layout is compared with the sizes of now: different = orange, "print it again";
+// back as printed = green again. Castings whose cast day has passed are left alone, and so is a special-condition
+// notice. Told once per set of sizes ("flagged"): a step set green by hand on the board afterwards stays green.
+// NOT touched: the inventory fingerprints of the ready lock (msInventoryChanged and the [inv:...] marks).
+const CL_PRINT_PREFIX = (typeof window !== 'undefined' && window.__LAYOUT_PRINT_PREFIX) || 'layout_print:';
+const BASE_CHANGED_NOTE = 'Base size entered or changed after the layout was printed — print it again';
+/** The master base sizes a casting's layout depends on, as one comparable text ("ta=61.875x18|tc=..."); '' = none. */
+function layoutBaseFingerprint(castingId, master) {
+    if (!master || !master.size) return '';
+    const mine = new Set(getInventoryFor(castingId).map(r => String(r.type || '').trim().toLowerCase()).filter(Boolean));
+    const parts = [];
+    for (const t of mine) {
+        const m = master.get(t);
+        if (!m) continue;
+        const l = parseDimension(m.length), w = parseDimension(m.width);
+        if (l > 0 && w > 0) parts.push(`${t}=${Math.max(l, w)}x${Math.min(l, w)}`);
+    }
+    return parts.sort().join('|');
+}
+/** The layout has just been printed: it is compared with these base sizes from here on. */
+async function saveLayoutPrintRecord(castingId) {
+    const c = currentCastings.find(x => x.id === castingId);
+    if (!c) return;
+    try {
+        if (currentCastingInventoryLoadedFor !== currentProjectNumber) await loadAllInventoryForCurrentProject();
+        const bases = await loadTypeMasterBases([clMasterRef(c)]);
+        if (!bases.has(castingId)) return;                           // the list could not be read: the old record stays
+        const fp = layoutBaseFingerprint(castingId, bases.get(castingId));
+        const key = CL_PRINT_PREFIX + castingId;
+        const had = (await loadSettingRows([key])).get(key);
+        if (fp || had) await setSettingRow(key, fp ? { fp, at: new Date().toISOString() } : null);
+    } catch (err) { logger.warn('[milestones] layout print record not saved:', err); }
+}
+let layoutBaseDeriveTimer = null, layoutBaseDeriveBusy = false, layoutBaseDeriveAgain = false;
+function scheduleLayoutBaseDerive(ms = 1200) { clearTimeout(layoutBaseDeriveTimer); layoutBaseDeriveTimer = setTimeout(deriveLayoutBaseMilestones, ms); }
+async function deriveLayoutBaseMilestones() {
+    if (!msOn() || !msProjectTouched() || !currentProjectNumber) return;
+    if (layoutBaseDeriveBusy) { layoutBaseDeriveAgain = true; return; }
+    layoutBaseDeriveBusy = true;
+    const pn = currentProjectNumber;
+    try {
+        const printed = () => currentCastings.filter(c => {
+            const r = msRow(c.id, 'Casting Layout');
+            return !!r && !String(r.note || '').startsWith(LAYOUT_CONDITION_PREFIX)
+                && (r.status === MS.GREEN || (r.status === MS.ORANGE && msNote(r) === BASE_CHANGED_NOTE));
+        });
+        if (!printed().length) return;
+        if (!weeklyCastDates || weeklyCastDatesFor !== String(pn).trim()) { try { await loadWeeklyCastDates(pn); } catch (_) { /* below */ } }
+        if (currentProjectNumber !== pn || !weeklyCastDates || weeklyCastDatesFor !== String(pn).trim()) return;   // cast days unknown: nothing is concluded
+        const open = printed().filter(c => castDayInfo(c).state !== 'done');
+        if (!open.length) return;
+        if (currentCastingInventoryLoadedFor !== pn) await loadAllInventoryForCurrentProject();
+        const [bases, recs] = await Promise.all([loadTypeMasterBases(open.map(clMasterRef)), loadSettingRows(open.map(c => CL_PRINT_PREFIX + c.id), { strict: true })]);
+        if (currentProjectNumber !== pn || currentCastingInventoryLoadedFor !== pn) return;
+        for (const c of open) {
+            if (!bases.has(c.id)) continue;                          // its list could not be read
+            const r = msRow(c.id, 'Casting Layout');
+            if (!r) continue;
+            const key = CL_PRINT_PREFIX + c.id, rec = recs.get(key) || null;
+            const asPrinted = rec && typeof rec.fp === 'string' ? rec.fp : '';
+            const now = layoutBaseFingerprint(c.id, bases.get(c.id));
+            if (r.status === MS.GREEN && now !== asPrinted) {
+                if (rec && rec.flagged === now) continue;            // told once for these sizes: a green since then was set by a person
+                await msSet(c.id, 'Casting Layout', MS.ORANGE, { note: BASE_CHANGED_NOTE });
+                await setSettingRow(key, { fp: asPrinted, at: rec?.at || null, flagged: now, flaggedAt: new Date().toISOString() });
+                showToast(`${msCastName(c.id)}: base size entered or changed after the casting layout was printed — Casting Layout is orange until it is printed again.`, 'warning', 9000);
+            } else if (r.status === MS.ORANGE && msNote(r) === BASE_CHANGED_NOTE && now === asPrinted) {
+                await msSet(c.id, 'Casting Layout', MS.GREEN, { note: null });       // the sizes are back as printed
+                if (rec && rec.flagged !== undefined) await setSettingRow(key, asPrinted ? { fp: asPrinted, at: rec.at || null } : null);
+            }
+        }
+    } catch (err) {
+        logger.warn('[milestones] layout base check failed:', err);
+    } finally {
+        layoutBaseDeriveBusy = false;
+        if (layoutBaseDeriveAgain) { layoutBaseDeriveAgain = false; scheduleLayoutBaseDerive(400); }
+    }
 }
 /** One sheet for the job folder: this casting's layout step was handled by a special condition, not forgotten. */
 function printLayoutConditionNotice(castingId, cond) {
@@ -11877,7 +12040,9 @@ function wireEvents() {
         saveRow: (itemId, castingId) => { const t = inventorySaveTimers.get(itemId); if (t) clearTimeout(t); inventorySaveTimers.delete(itemId); saveInventoryItem(itemId, castingId); },
         recordEdit: (el) => { invRecordEdit(el); el.dataset.before = el.value; el.dataset.beforeLabel = el.selectedOptions?.[0]?.text || ''; },
         toast: showToast, escapeHtml, trackSave,
-        parseDimension                                   // the list's Proj Sq Ft column reads sizes the way the castings do
+        parseDimension,                                  // the list's Proj Sq Ft column reads sizes the way the castings do
+        castDone: (castingId) => { const c = currentCastings.find(x => x.id === castingId); return !!c && castDayInfo(c).state === 'done'; },
+        basesChanged: () => scheduleLayoutBaseDerive(1500)   // a base size typed on the list: after its save
     });
     // Type search (2026-11-16): which castings hold a type. It reads the castings the tab shows and changes nothing.
     initInventorySearch({

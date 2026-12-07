@@ -202,6 +202,58 @@ const opAdd = (entry) => (l) => { if (!l.some(e => e.id === entry.id)) l.push({ 
 const opSet = (id, patch, snapshot) => (l) => { const e = l.find(x => x.id === id); if (e) Object.assign(e, patch); else l.push({ ...snapshot, ...patch }); };
 const opRemove = (id) => (l) => { const i = l.findIndex(x => x.id === id); if (i !== -1) l.splice(i, 1); };
 
+// ---------------------------------------------------------------- base sizes for the Casting Layout (2026-12-07)
+
+/**
+ * The BASE sizes the type master lists hold for these castings: Map castingId -> Map(type in lower case ->
+ * { length, width } as typed or sent from Fusion). Read fresh from the lists (the Casting Layout tab and the
+ * Releasability check ask, whatever list is on screen). Castings of other jobs are looked up by id.
+ *   refs: [{ id, project_number, phase_id?, phased? }]   phased true = the job keeps one list per phase,
+ *   false = one list for the job, not given = the phase's list when the casting has a phase, else the job's.
+ * A casting whose list could not be read is left out of the answer (nothing may be concluded for it).
+ */
+export async function loadTypeMasterBases(refs) {
+    const out = new Map();
+    const list = (refs || []).filter(r => r && r.id);
+    if (!list.length) return out;
+    try {
+        const c = await client();
+        const unknown = list.filter(r => r.phase_id === undefined || !r.project_number).map(r => r.id);
+        const found = new Map();
+        for (let i = 0; i < unknown.length; i += 80) {
+            const { data, error } = await c.from('project_castings').select('id, project_number, phase_id').in('id', unknown.slice(i, i + 80));
+            if (error) throw error;
+            for (const r of data || []) found.set(r.id, r);
+        }
+        const want = new Map();
+        for (const r of list) {
+            const f = found.get(r.id);
+            const pn = String(r.project_number || f?.project_number || '').trim();
+            if (!pn) continue;
+            const phase = r.phase_id === undefined ? (f?.phase_id || null) : (r.phase_id || null);
+            const job = keyFor(pn), ph = phase ? job + ':' + phase : null;
+            want.set(r.id, r.phased === true ? (ph ? [ph] : []) : (r.phased === false ? [job] : (ph ? [ph, job] : [job])));
+        }
+        const keys = [...new Set([...want.values()].flat())];
+        const lists = new Map();
+        for (let i = 0; i < keys.length; i += 40) {
+            const { data, error } = await c.from(TABLE).select('key, value').in('key', keys.slice(i, i + 40));
+            if (error) throw error;
+            for (const r of data || []) lists.set(r.key, listOf(r.value));
+        }
+        for (const [id, ks] of want) {
+            const key = ks.find(k => lists.has(k));
+            const m = new Map();
+            if (key) for (const e of lists.get(key)) if (!blank(e.type) && !blank(e.base_length) && !blank(e.base_width)) m.set(norm(e.type), { length: e.base_length, width: e.base_width });
+            out.set(id, m);
+        }
+    } catch (err) {
+        logger.warn('[type-master] base sizes unavailable:', err);
+        return new Map();
+    }
+    return out;
+}
+
 // ---------------------------------------------------------------- what the castings hold
 
 const named = () => types.filter(e => !blank(e.type));
@@ -535,6 +587,15 @@ export function refreshTypeMasterStatus() {
             if (el.tagName === 'INPUT' && !NUM_FIELDS.has(f)) el.placeholder = n.ph || FIELD_WORDS[f];
         }
     });
+    syncLatestMarks();
+}
+/** The casting cards' "Get the latest from master" button and "newer values" pill follow the list and the rows. */
+function syncLatestMarks() {
+    document.querySelectorAll('#pp-castings-list [data-tm-newer-slot]').forEach(el => { el.innerHTML = typeMasterNewerPillHtml(el.dataset.tmNewerSlot); });
+    document.querySelectorAll('#pp-castings-list .pp-inv-fill-master[data-casting-id]').forEach(el => {
+        const html = typeMasterFillButtonHtml(el.dataset.castingId);
+        if (html) el.outerHTML = html;
+    });
 }
 function setMasterDom(id, f, val) {
     const el = document.querySelector(`#pp-type-master .pp-tm-row[data-tm-id="${CSS.escape(id)}"] [data-tm-field="${f}"]`);
@@ -639,12 +700,18 @@ async function rowFieldCommitted(itemId, castingId, f, beforeRaw, nowRaw) {
     refreshTypeMasterStatus();
 }
 
-// ---------------------------------------------------------------- "Fill blanks from master" on a casting (2026-11-23)
-// User: "casting inventory has missing values that are in the master ... i don't want to go through the work of
-// putting them in manually". One button per casting: every BLANK box of its rows takes the value that is known for
-// the row's type. Known = what the master list holds; where the master has none, the one value every other casting
-// row of that type agrees on (the master then takes it too). Castings that disagree fill nothing. A box that holds
-// a value is never touched.
+// ---------------------------------------------------------------- "Get the latest from master" on a casting
+// 2026-11-23, as "Fill blanks from master". User: "casting inventory has missing values that are in the master ... i
+// don't want to go through the work of putting them in manually". One button per casting: every BLANK box of its
+// rows takes the value that is known for the row's type. Known = what the master list holds; where the master has
+// none, the one value every other casting row of that type agrees on (the master then takes it too). Castings that
+// disagree fill nothing.
+// 2026-12-07, renamed "Get the latest from master" (user: "you click 'make changes' then 'get latest' and mark the
+// casting ready"). Values now also reach the master from Fusion (Cubic Calculator), with nobody at the portal to be
+// asked, so the button ALSO offers every box that holds another value than the MASTER: each one is shown, old value
+// and new, ticked per field, and nothing is replaced before "Get the latest" is pressed there (the always-ask rule
+// of 2026-11-13). What the other castings hold is never a reason to replace a value. A ready (final) casting is
+// still refused by the page; its card says "Make changes" first (the pill, typeMasterNewerPillHtml).
 
 /** The value known for one field of a type: { value, from: 'master' | 'castings' }, { differ: true }, or null. */
 function knownValue(type, f, cache) {
@@ -661,41 +728,107 @@ function knownValue(type, f, cache) {
     cache.set(k, out);
     return out;
 }
-/** What the button would do on a casting: { fills: [{ row, f, value, from }], differ: [type names] }; null = no list in use. */
+/** What the button would do on a casting: { fills: [{ row, f, value, from }], news: [{ row, f, value, was }],
+ *  differ: [type names] }; null = no list in use. fills = blank boxes, news = boxes holding another value than the master. */
 function fillPlan(castingId) {
     if (!ctx || !typeMasterActive() || !ctx.castings().some(c => c.id === castingId)) return null;
-    const fills = [], differ = new Set(), cache = new Map();
+    const fills = [], news = [], differ = new Set(), cache = new Map();
     for (const row of ctx.inventoryOf(castingId)) {
         if (blank(row.type)) continue;
+        const e = findType(row.type);
         for (const f of SYNC_FIELDS) {
-            if (!blank(row[f])) continue;
+            if (!blank(row[f])) {
+                if (e && !blank(e[f]) && !sameVal(row[f], e[f])) news.push({ row, f, value: e[f], was: row[f] });
+                continue;
+            }
             const k = knownValue(row.type, f, cache);
             if (!k) continue;
             if (k.differ) differ.add(String(row.type).trim()); else fills.push({ row, f, value: k.value, from: k.from });
         }
     }
-    return { fills, differ: [...differ] };
+    return { fills, news, differ: [...differ] };
 }
+const fieldWords = (list) => [...new Set(list.map(x => FIELD_WORDS[x.f]))].join(', ');
 /** The button of a casting card, or '' while the job has no type master list. */
 export function typeMasterFillButtonHtml(castingId) {
     const plan = fillPlan(castingId);
     if (!plan) return '';
-    const n = plan.fills.length;
-    const fields = [...new Set(plan.fills.map(x => FIELD_WORDS[x.f]))].join(', ');
-    const rows = new Set(plan.fills.map(x => x.row.id)).size;
-    const tip = n
-        ? `Fills ${plural(n, 'blank box', 'blank boxes')} on ${plural(rows, 'row')} of this casting (${fields}) with the values the type master list knows for each type. Boxes that already hold a value are never changed.`
-        : 'Nothing to fill: every blank box of this casting is also unknown on the type master list' + (plan.differ.length ? ` (the other castings hold different values for ${plan.differ.join(', ')})` : '') + '.';
-    return `<button type="button" class="pp-add-btn pp-inv-fill-master" data-action="fill-from-master" data-casting-id="${esc(castingId)}"${n ? '' : ' disabled'} title="${esc(tip)}">Fill blanks from master${n ? ` (${n})` : ''}</button>`;
+    const nFill = plan.fills.length, nNew = plan.news.length, n = nFill + nNew;
+    const bits = [];
+    if (nNew) bits.push(`${plural(nNew, 'box', 'boxes')} of this casting ${nNew === 1 ? 'holds' : 'hold'} another value than the type master list (${fieldWords(plan.news)}): each one is shown, old value and new, and you choose before anything is replaced.`);
+    if (nFill) bits.push(`${plural(nFill, 'blank box', 'blank boxes')} (${fieldWords(plan.fills)}) ${nFill === 1 ? 'takes' : 'take'} the value known for the type.`);
+    const tip = n ? bits.join(' ')
+        : 'Nothing to get: this casting already holds what the type master list knows' + (plan.differ.length ? ` (still blank where the other castings hold different values: ${plan.differ.join(', ')})` : '') + '.';
+    return `<button type="button" class="pp-add-btn pp-inv-fill-master" data-action="fill-from-master" data-casting-id="${esc(castingId)}"${n ? '' : ' disabled'} title="${esc(tip)}">Get the latest from master${n ? ` (${n})` : ''}</button>`;
 }
-/** Fill the blank boxes of one casting's rows from what is known for each type. One save per set of equal rows. */
-export function typeMasterFill(castingId) { return ctx.trackSave(fillNow(castingId)); }
+/**
+ * The pill on a casting card's title block: the type master list holds values this casting does not have yet
+ * (2026-12-07; they arrive from Fusion with nobody at the portal). On a ready (final) casting it says what to do
+ * first. Nothing on a casting whose cast day has passed, and nothing while the casting holds all the master knows.
+ */
+export function typeMasterNewerPillHtml(castingId) {
+    if (!ctx) return '';
+    const plan = fillPlan(castingId);
+    if (!plan) return '';
+    const mine = plan.news.concat(plan.fills.filter(x => x.from === 'master'));
+    if (!mine.length) return '';
+    try { if (ctx.castDone && ctx.castDone(castingId)) return ''; } catch (_) { /* the cast day is not known: show it */ }
+    const final = ctx.isFinal(castingId);
+    const typesHit = [...new Set(mine.map(x => String(x.row.type).trim()))].sort(natural);
+    const tip = `The type master list holds ${plural(mine.length, 'value')} this casting does not have yet (${fieldWords(mine)}; ${typesHit.slice(0, 8).join(', ')}${typesHit.length > 8 ? ` and ${typesHit.length - 8} more` : ''}). `
+        + (final ? 'This casting is ready (final): press "Make changes", then "Get the latest from master" at the bottom of the casting, then mark it ready again.'
+                 : 'Press "Get the latest from master" at the bottom of the casting: you see every value before it is replaced.');
+    return `<span class="pp-cast-card-newer${final ? ' pp-cast-card-newer-final' : ''}" title="${esc(tip)}">Master list: ${plural(mine.length, 'newer value')}${final ? ' — Make changes to take them' : ''}</span>`;
+}
+/** Which of the boxes holding another value than the master are replaced: asked per field, every value shown. */
+function askLatest(casting, plan) {
+    const byField = new Map();
+    for (const x of plan.news) {
+        if (!byField.has(x.f)) byField.set(x.f, new Map());
+        const g = byField.get(x.f), k = norm(x.row.type) + '|' + String(x.was).trim();
+        if (!g.has(k)) g.set(k, { type: String(x.row.type).trim(), was: x.was, value: x.value, n: 0 });
+        g.get(k).n++;
+    }
+    const sect = SYNC_FIELDS.filter(f => byField.has(f)).map(f => {
+        const lines = [...byField.get(f).values()].sort((a, b) => natural(a.type, b.type));
+        const rows = lines.reduce((sum, l) => sum + l.n, 0);
+        return `<label class="pp-tm-latest-field"><input type="checkbox" data-latest-field="${f}" checked> <b>${FIELD_WORDS[f]}</b> <span>${plural(rows, 'row')}</span></label>
+            <ul class="pp-tm-latest-list">${lines.slice(0, 14).map(l => `<li><b>${esc(l.type)}</b>: ${esc(showVal(f, l.was))} &rarr; <b>${esc(showVal(f, l.value))}</b>${l.n > 1 ? ` <span>(${l.n} rows)</span>` : ''}</li>`).join('')}${lines.length > 14 ? `<li>and ${lines.length - 14} more</li>` : ''}</ul>`;
+    }).join('');
+    return dialog({
+        title: `Get the latest from master — Cast ${esc(casting.casting_number || '?')}`,
+        bodyHtml: `<p>These boxes of the casting hold another value than the type master list. Ticked = replaced with the value of the master list. Untick what this casting should keep.</p>
+            ${sect}${plan.fills.length ? `<p class="pp-tm-dialog-note">${plural(plan.fills.length, 'blank box', 'blank boxes')} (${fieldWords(plan.fills)}) will also be filled.</p>` : ''}`,
+        buttons: [
+            { label: 'Cancel', value: null },
+            { label: 'Get the latest', kind: 'primary', value: (ov) => new Set([...ov.querySelectorAll('[data-latest-field]:checked')].map(b => b.dataset.latestField)) }
+        ]
+    });
+}
+/** One casting takes what is known for each type: blank boxes filled, boxes holding another value than the master
+ *  replaced after the question. One save per set of equal rows. */
+export function typeMasterFill(castingId) { return fillNow(castingId); }
 async function fillNow(castingId) {
     const casting = ctx.castings().find(c => c.id === castingId);
     if (!casting) return;
     if (ctx.editBlocked(casting)) return;                             // ready (final): the page says so
-    const plan = fillPlan(castingId);
-    if (!plan || !plan.fills.length) { ctx.toast('Nothing to fill: the type master list knows no value for the blank boxes of this casting.', 'info', 5000); return; }
+    const plan0 = fillPlan(castingId);
+    if (!plan0 || !(plan0.fills.length + plan0.news.length)) { ctx.toast('Nothing to get: this casting already holds what the type master list knows.', 'info', 5000); return; }
+    let picked = new Set();
+    if (plan0.news.length) {
+        picked = await askLatest(casting, plan0);
+        if (!picked) return;                                          // Cancel: nothing changes, the blank boxes included
+    }
+    return ctx.trackSave(fillSave(casting, picked));
+}
+async function fillSave(casting, picked) {
+    const castingId = casting.id;
+    if (ctx.editBlocked(casting)) return;
+    const full = fillPlan(castingId);                                 // read again: the question may have stood open a while
+    if (!full) return;
+    const plan = { fills: full.fills.concat(full.news.filter(x => picked.has(x.f))), differ: full.differ };
+    const replaced = new Set(full.news.filter(x => picked.has(x.f)).map(x => x.row.id + '|' + x.f));
+    if (!plan.fills.length) { ctx.toast('Nothing changed: every value was left as the casting holds it.', 'info', 4000); return; }
     const byRow = new Map();
     for (const x of plan.fills) { if (!byRow.has(x.row.id)) byRow.set(x.row.id, { row: x.row, patch: {} }); byRow.get(x.row.id).patch[x.f] = x.value; }
     const groups = new Map();                                         // rows that take the same values save together
@@ -728,8 +861,9 @@ async function fillNow(castingId) {
     }
     if (rowsDone) { try { ctx.afterChange(castingId); } catch (err) { logger.warn('[type-master] afterChange failed:', err); } }
     const fields = [...new Set(plan.fills.filter(x => saved.has(x.row.id + '|' + x.f)).map(x => FIELD_WORDS[x.f]))].join(', ');
+    const nReplaced = [...replaced].filter(k => saved.has(k)).length;
     const parts = [];
-    if (rowsDone) parts.push(`Cast ${casting.casting_number || '?'}: filled ${plural(boxes, 'blank box', 'blank boxes')} on ${plural(rowsDone, 'row')} (${fields}).`);
+    if (rowsDone) parts.push(`Cast ${casting.casting_number || '?'}: ${nReplaced ? `${plural(nReplaced, 'value')} replaced` : ''}${nReplaced && boxes > nReplaced ? ', ' : ''}${boxes > nReplaced ? `${plural(boxes - nReplaced, 'blank box', 'blank boxes')} filled` : ''} on ${plural(rowsDone, 'row')} (${fields}).`);
     if (failed) parts.push(`${plural(failed, 'row')} could not be saved.`);
     if (plan.differ.length) parts.push(`Left blank, the other castings hold different values: ${plan.differ.join(', ')}.`);
     ctx.toast(parts.join(' '), failed ? 'error' : 'success', (failed || plan.differ.length) ? 9000 : 4000);
@@ -756,6 +890,7 @@ async function commitMasterField(el) {
         // "what Fusion sent", so the note of the file and the moment goes with it.
         mutate(opSet(e.id, { [f]: val, base_file: null, base_at: null }, { ...e }));
         row.querySelectorAll('.pp-tm-base').forEach(b => { b.classList.remove('pp-tm-base-sent'); b.title = baseTitle(e, b.dataset.tmField); });
+        try { ctx.basesChanged && ctx.basesChanged(); } catch (_) { /* optional: the Casting Layout step of printed castings is looked at again */ }
         return;
     }
     mutate(opSet(e.id, { [f]: val }, { ...e }));

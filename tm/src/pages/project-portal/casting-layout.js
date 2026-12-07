@@ -353,8 +353,8 @@ function buildMolds(components, offsetPerSide, bases = null) {
     if (!colorByType.has(typeKey)) {
       colorByType.set(typeKey, MOLD_COLORS[colorByType.size % MOLD_COLORS.length]);
     }
-    const base = bases && bases[(c.type || '').trim() || typeKey];
-    const baseSet = !!(base && base.w > 0 && base.l > 0);
+    const rb = resolveBase(bases && bases[(c.type || '').trim() || typeKey], w, l);
+    const baseSet = !!(rb && !rb.bad);
     molds.push({
       componentId: c.id || null,
       type: (c.type || '').trim(),
@@ -362,13 +362,31 @@ function buildMolds(components, offsetPerSide, bases = null) {
       color: colorByType.get(typeKey),
       concreteW: w,
       concreteL: l,
-      outerW: baseSet ? base.w : w + offsetPerSide * 2,
-      outerL: baseSet ? base.l : l + offsetPerSide * 2,
-      baseSet
+      outerW: baseSet ? rb.w : w + offsetPerSide * 2,
+      outerL: baseSet ? rb.l : l + offsetPerSide * 2,
+      baseSet,
+      baseBad: !!(rb && rb.bad)
     });
   });
 
   return { molds, skipped };
+}
+
+/**
+ * The outer size one form is drawn with when its type has a real BASE size: { w, l } along the panel's own width and
+ * length, { bad: true, w, l } when the size cannot be used, null when there is none.
+ * A size typed on this tab (click a form in the overflow strip) is taken as typed. A size from the type master list
+ * (base.auto, 2026-12-07) comes as longest side first, whichever way the panel lies, so its long side is put along
+ * the panel's long side; and one that is smaller than the concrete it has to hold is refused (wrong part measured,
+ * a typo): that form falls back to inventory size + mold offset and the tab says so.
+ */
+export function resolveBase(base, w, l) {
+  if (!base || !(base.w > 0) || !(base.l > 0)) return null;
+  if (!base.auto) return { w: base.w, l: base.l };
+  const big = Math.max(base.w, base.l), small = Math.min(base.w, base.l);
+  const out = w > l ? { w: big, l: small } : { w: small, l: big };
+  if (out.w < w - 1 / 32 || out.l < l - 1 / 32) out.bad = true;
+  return out;
 }
 
 // ============================================================================
@@ -575,9 +593,15 @@ function buildMoldGroup(NS, rec, tx, ty, ts, fontSize, offsetPerSide) {
 
   // Inner rectangle = the concrete panel, inset by the mold offset on every side.
   // Only drawn when the inset leaves a visible rectangle.
-  const inset = ts(offsetPerSide);
-  if (inset > 0 && mw > inset * 2 && mh > inset * 2) {
-    const innerRect = svgRect(NS, mx + inset, my + inset, mw - inset * 2, mh - inset * 2, 'none', '#333', 0.3);
+  // A form drawn at its real base size has no offset: the panel sits in the middle of the base.
+  let ix = ts(offsetPerSide), iy = ix;
+  if (rec.mold.baseSet) {
+    const turned = Math.abs(rec.sw - rec.mold.outerW) > 0.01 && Math.abs(rec.sw - rec.mold.outerL) <= 0.01;
+    ix = ts(Math.max(0, (rec.sw - (turned ? rec.mold.concreteL : rec.mold.concreteW)) / 2));
+    iy = ts(Math.max(0, (rec.sh - (turned ? rec.mold.concreteW : rec.mold.concreteL)) / 2));
+  }
+  if ((ix > 0 || iy > 0) && mw > ix * 2 && mh > iy * 2) {
+    const innerRect = svgRect(NS, mx + ix, my + iy, mw - ix * 2, mh - iy * 2, 'none', '#333', 0.3);
     innerRect.setAttribute('stroke-dasharray', '2 2');
     g.appendChild(innerRect);
   }
@@ -863,6 +887,9 @@ export function renderCastingLayout({ container, errorEl, components, title, are
     place(callouts.filter(r => tx(r.sx + r.sw / 2) >= mid), 'right');
   }
   const totalMolds = molds.length;
+  const atBase = molds.filter(m => m.baseSet).length;
+  const sizeWords = atBase === 0 ? `+${frac(offsetPerSide)}/side mold offset`
+    : (atBase === totalMolds ? 'base sizes, no mold offset' : `${atBase} at base size, the rest +${frac(offsetPerSide)}/side mold offset`);
   const summaryStr = totalMolds === 0
     ? emptySummary || (blocked.length ? `No forms of this casting on this side — ${[...new Set(blocked.map(b => b.label).filter(Boolean))].join(', ')} (hatched)` : 'Nothing on this side that day')
     : ((mode === 'manual'
@@ -870,7 +897,7 @@ export function renderCastingLayout({ container, errorEl, components, title, are
         + (staged.length > 0 ? ` — ${staged.length} not placed` : '')
       : `${totalMolds} molds — ${totalMolds - staged.length} on tables`
         + (staged.length > 0 ? (hideOverflow ? ` — ${staged.length} continue on the other side` : ` — ${staged.length} overflow`) : ''))
-    + ` — +${frac(offsetPerSide)}/side mold offset`
+    + ` — ${sizeWords}`
     + (blocked.length ? ` — SHARED WITH ${[...new Set(blocked.map(b => b.label).filter(Boolean))].join(', ')} (hatched)` : '')
     + (clashes.length ? ` — ${clashes.length} OVERLAP` : '')
     + (oversize.length ? ` — ${oversize.length} OVERSIZE` : ''));
