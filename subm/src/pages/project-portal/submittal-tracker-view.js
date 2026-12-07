@@ -1,5 +1,5 @@
 /**
- * Submittal Tracker view (user 2026-12-07) — the "Submittal Tracker" folder tab beside "Project Portal".
+ * CAD Submittal Tracker view (user 2026-12-07) — the "CAD Submittal Tracker" folder tab beside "Project Portal".
  *
  * One line per submittal. PM, job number, job name, need-by date and kick-off date are read from the job's Project
  * Info (never typed here); the drafter (who draws it - the sheet's "Person"), start / completion / revision dates and notes are typed here; the day counts and the
@@ -264,7 +264,7 @@ export async function loadAndRenderSubmittals() {
         if (!since) { since = new Date().toISOString(); setSubmittalSince(since).catch(err => logger.warn('[submittals] could not save the start moment', err)); }
     } catch (err) {
         logger.error('[submittals] load failed', err);
-        deps.showToast('Could not load the Submittal Tracker: ' + (err.message || err), 'error');
+        deps.showToast('Could not load the CAD Submittal Tracker: ' + (err.message || err), 'error');
         if (body && !loaded) body.innerHTML = `<tr><td colspan="${COLS.length + 1}" class="pp-sub-loading">Could not load the submittals. Reload the page to try again.</td></tr>`;
         return;
     }
@@ -383,7 +383,7 @@ async function addJob(projectNumber) {
     else { e = blankEntry(num); delete e.virtual; e.added_at = new Date().toISOString(); entries.push(e); }
     renderSubmittals();
     await saveNow(e);
-    deps.showToast(`${num} is on the Submittal Tracker.`);
+    deps.showToast(`${num} is on the CAD Submittal Tracker.`);
 }
 async function addExtra(projectNumber) {
     const num = String(projectNumber).trim();
@@ -409,7 +409,7 @@ async function removeLine(key, projectNumber) {
         try { await deleteSubmittal(key); } catch (err) { deps.showToast('Could not delete the line: ' + (err.message || err), 'error', 6000); }
         return;
     }
-    if (!window.confirm(`Take this job off the Submittal Tracker?\n\n${what}\n\nIts dates and notes are kept: "+ Add a job" brings it back as it was.`)) return;
+    if (!window.confirm(`Take this job off the CAD Submittal Tracker?\n\n${what}\n\nIts dates and notes are kept: "+ Add a job" brings it back as it was.`)) return;
     const mine = e || (() => { const n = blankEntry(num); delete n.virtual; n.added_at = new Date().toISOString(); entries.push(n); return n; })();
     mine.removed = true;
     renderSubmittals();
