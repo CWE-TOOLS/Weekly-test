@@ -151,7 +151,7 @@ import {
 } from '../../services/casting-layout-service.js';
 import { registerRefreshHandler, isPortalChange, isOwnSignal, signalInfo } from '../../services/supabase-service.js';
 // Type master list (2026-11-11): the job's types + totals above the castings; casting rows pick their type from it.
-import { initTypeMaster, loadTypeMaster, renderTypeMaster, refreshTypeMasterStatus, typeMasterActive, typeCellHtml, typeMasterOverCheck, typeMasterPasteCheck, typeMasterMissing, typeMasterEntries, typeMasterFillButtonHtml, typeMasterFill, typeMasterKey, typeMasterNewerPillHtml, loadTypeMasterBases, TM_NEW } from './type-master.js?v=20261207-1';
+import { initTypeMaster, loadTypeMaster, renderTypeMaster, refreshTypeMasterStatus, typeMasterActive, typeCellHtml, typeMasterOverCheck, typeMasterPasteCheck, typeMasterMissing, typeMasterEntries, typeMasterFillButtonHtml, typeMasterFill, typeMasterKey, typeMasterNewerPillHtml, loadTypeMasterBases, typeMasterTakeFusion, TM_NEW } from './type-master.js?v=20261207-1';
 import { initInventorySearch, renderInventorySearch } from './inventory-search.js?v=20261116-1';
 import '../../utils/number-wheel-guard.js';   // the mouse wheel must not change a focused hour box (user 2026-11-03)
 
@@ -1292,6 +1292,10 @@ async function loadAndRenderCastings() {
     }
     await loadMilestones();
     renderCastings();
+    // Values the Cubic Calculator add-in (Fusion) put on the master list since the last look: the unlocked castings
+    // that were blank or still held the old value take them now (2026-12-07). After the milestones: a changed volume
+    // turns printed batch tickets orange by the usual rule.
+    typeMasterTakeFusion();
     // Cast day of each casting, from the weekly (2026-11-16): asked on every load of the tab, never awaited.
     const castDayFor = currentProjectNumber;
     loadWeeklyCastDates(castDayFor).then(async () => {

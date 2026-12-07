@@ -112,7 +112,17 @@ function cleanEntry(e) {
         cu_ft: num(e?.cu_ft), ff_sq_ft: num(e?.ff_sq_ft)
     };
     for (const f of BASE_KEPT) if (!blank(e?.[f])) out[f] = String(e[f]).trim();
+    const fp = cleanFusionPrev(e?.fusion_prev);
+    if (fp) out.fusion_prev = fp;
     return out;
+}
+/** fusion_prev: what the master held before the Cubic Calculator add-in (Fusion) replaced it, per field, oldest first
+ *  (null = the master had no value). Written by the add-in, taken off by takeFusionValues() below. */
+function cleanFusionPrev(v) {
+    if (!v || typeof v !== 'object') return null;
+    const out = {};
+    for (const f of SYNC_FIELDS) if (Array.isArray(v[f]) && v[f].length) out[f] = v[f].slice(0, 8).map(x => blank(x) ? null : (NUM_FIELDS.has(f) ? (Number.isFinite(parseFloat(x)) ? parseFloat(x) : null) : String(x).trim()));
+    return Object.keys(out).length ? out : null;
 }
 const listOf = (value) => (value && Array.isArray(value.types) ? value.types : []).map(cleanEntry);
 
@@ -698,6 +708,49 @@ async function rowFieldCommitted(itemId, castingId, f, beforeRaw, nowRaw) {
     const targets = rowsOfType(item.type).filter(t => t.row.id !== itemId && !sameVal(t.row[f], val) && (blank(t.row[f]) || sameVal(t.row[f], before)));
     if (targets.length) await applyToRows(targets, f, val, `${FIELD_WORDS[f]} of ${e.type}`);
     refreshTypeMasterStatus();
+}
+
+// ---------------------------------------------------------------- values sent from Fusion reach the castings (2026-12-07)
+// user: "i just made TC in fusion and sent over inputs from fusion into the master. cast 3 has TC and is not yet marked
+// ready (so unlocked). the values ... updated the master, but cast 3 didn't ... i want the values from fusion input
+// send over to update the unlocked castings too".
+// The add-in writes the master list and nothing else (a casting row written from outside would skip the "print it
+// again" bookkeeping). With each value it replaces it leaves what the master held before (fusion_prev). The portal does
+// the rest here, the next time the list is loaded with its castings: at once on a page that is open (it reloads on
+// the add-in's signal), else when the job's Casting Inventory is opened. A row of an UNLOCKED casting takes the new
+// value when its box is blank or still holds what the master held before: the rule a value typed in a casting row
+// already travels by. A row holding anything else was different on purpose and stays (the casting's pill and "Get
+// the latest from master" offer it, asked first). Ready (final) castings are never touched: "Make changes" first.
+let fusionBusy = false;
+export function typeMasterTakeFusion() {
+    if (!ctx || !typeMasterActive() || fusionBusy || !named().some(e => e.fusion_prev)) return Promise.resolve();
+    return ctx.trackSave(takeFusionValues());
+}
+async function takeFusionValues() {
+    fusionBusy = true;
+    try {
+        let rows = 0;
+        for (const e of named().filter(x => x.fusion_prev)) {
+            const prev = e.fusion_prev;
+            for (const f of SYNC_FIELDS) {
+                if (!Array.isArray(prev[f]) || blank(e[f])) continue;
+                const targets = rowsOfType(e.type).filter(t => !ctx.isFinal(t.casting.id) && !sameVal(t.row[f], e[f])
+                    && (blank(t.row[f]) || prev[f].some(p => !blank(p) && sameVal(t.row[f], p))));
+                if (targets.length) rows += await applyToRows(targets, f, e[f], `From Fusion — ${FIELD_WORDS[f]} of ${e.type} = ${showVal(f, e[f])}`);
+            }
+            const id = e.id;
+            delete e.fusion_prev;
+            pendingOps.push((l) => { const x = l.find(y => y.id === id); if (x) delete x.fusion_prev; });
+            clearTimeout(saveTimer);
+            saveTimer = setTimeout(flush, 350);
+        }
+        if (rows) ctx.renderCastings();
+        refreshTypeMasterStatus();
+    } catch (err) {
+        logger.error('[type-master] values from Fusion not carried to the castings:', err);
+    } finally {
+        fusionBusy = false;
+    }
 }
 
 // ---------------------------------------------------------------- "Get the latest from master" on a casting
