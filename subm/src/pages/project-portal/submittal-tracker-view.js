@@ -2,13 +2,16 @@
  * Submittal Tracker view (user 2026-12-07) — the "Submittal Tracker" folder tab beside "Project Portal".
  *
  * One line per submittal. PM, job number, job name, need-by date and kick-off date are read from the job's Project
- * Info (never typed here); start / completion / revision dates and notes are typed by the PM; the day counts and the
+ * Info (never typed here); the drafter (who draws it - the sheet's "Person"), start / completion / revision dates and notes are typed here; the day counts and the
  * status are worked out exactly like the Google Sheet did:
  *   days to start CAD   = start − kick off
  *   days to complete    = completion − start
  *   status              = Revised – Resubmitted (revised submittal date) > Revision Requested (revision request date)
  *                         > Complete (completion date) > In Progress (start date) > Not Started
  *   days until need by  = need by − today (only when the need-by text is a real date)
+ *
+ * A line ticked REMAKE (a remake on a job already drawn or shipped) carries its own kick-off and need-by dates, typed on
+ * the line, so its day counts are about the remake and not about the job's first kick-off.
  *
  * Which jobs show: the ones brought over from the sheet (or added by hand) and every job created in the portal after
  * the tracker's start moment (see services/submittal-tracker-service.js).
@@ -19,7 +22,7 @@
 import { loadAllProjects } from '../../services/projects-service.js';
 import {
     loadSubmittals, saveSubmittal, deleteSubmittal, setSubmittalSince, submittalKey, nextExtraKey
-} from '../../services/submittal-tracker-service.js?v=20261207-4';
+} from '../../services/submittal-tracker-service.js?v=20261207-5';
 import { logger } from '../../utils/logger.js';
 
 let deps = { openProject: () => {}, showToast: () => {} };
@@ -29,6 +32,7 @@ let since = null;
 let loaded = false;
 let search = '';
 let pmFilter = '';
+let drafterFilter = '';
 let statusFilter = '';
 let sort = { col: 'pm', dir: 'asc' };
 let reloadWaiting = false;
@@ -62,13 +66,14 @@ function today() { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }
 // ---- rows -------------------------------------------------------------------------------------------------------
 const STATUSES = ['Not Started', 'In Progress', 'Complete', 'Revision Requested', 'Revised – Resubmitted'];
 const STATUS_CLASS = { 'Not Started': 'notstarted', 'In Progress': 'inprogress', 'Complete': 'complete', 'Revision Requested': 'revreq', 'Revised – Resubmitted': 'revsub' };
-function statusOf(e) { return e.rev_sub ? 'Revised – Resubmitted' : e.rev_req ? 'Revision Requested' : e.complete ? 'Complete' : e.start ? 'In Progress' : 'Not Started'; }
-function blankEntry(num) { return { key: submittalKey(num), project_number: num, extra: false, label: '', start: '', complete: '', rev_req: '', rev_sub: '', notes: '', removed: false, added_at: null, virtual: true }; }
+function statusOf(e) { return (e.rev_sub && !e.no_revision) ? 'Revised – Resubmitted' : (e.rev_req && !e.no_revision) ? 'Revision Requested' : e.complete ? 'Complete' : e.start ? 'In Progress' : 'Not Started'; }
+function blankEntry(num) { return { key: submittalKey(num), project_number: num, extra: false, label: '', drafter: '', start: '', complete: '', rev_req: '', rev_sub: '', notes: '', no_revision: false, remake: false, kick_own: '', need_own: '', removed: false, added_at: null, virtual: true }; }
 
 function calc(row) {
     const { e, p } = row;
-    const kick = p ? dateOfIso(p.project_date) : null;
-    const need = p ? dateOfNeedBy(p.need_by_date) : null;
+    // a remake line counts from its own dates; every other line from the job's Project Info
+    const kick = e.remake ? dateOfIso(e.kick_own) : (p ? dateOfIso(p.project_date) : null);
+    const need = e.remake ? dateOfIso(e.need_own) : (p ? dateOfNeedBy(p.need_by_date) : null);
     const start = dateOfIso(e.start), done = dateOfIso(e.complete);
     return { kick, need, startDays: daysBetween(kick, start), doneDays: daysBetween(start, done), needDays: daysBetween(today(), need), status: statusOf(e) };
 }
@@ -98,6 +103,7 @@ function sortValue(row, col) {
     const c = calc(row), p = row.p || {};
     switch (col) {
         case 'pm': return String(p.pm || '').toLowerCase() || '￿';
+        case 'drafter': return String(row.e.drafter || '').trim().toLowerCase() || '\uffff';
         case 'num': return String(row.e.project_number).toLowerCase();
         case 'name': return String(p.project_name || '').toLowerCase();
         case 'need': return c.need ? c.need.getTime() : null;
@@ -106,8 +112,9 @@ function sortValue(row, col) {
         case 'startDays': return c.startDays;
         case 'complete': return row.e.complete || null;
         case 'doneDays': return c.doneDays;
-        case 'rev_req': return row.e.rev_req || null;
-        case 'rev_sub': return row.e.rev_sub || null;
+        case 'rev': return row.e.no_revision ? 1 : 0;
+        case 'rev_req': return row.e.no_revision ? null : (row.e.rev_req || null);
+        case 'rev_sub': return row.e.no_revision ? null : (row.e.rev_sub || null);
         case 'status': return STATUSES.indexOf(c.status);
         case 'needDays': return c.needDays;
         default: return null;
@@ -126,9 +133,10 @@ function visibleRows() {
     const list = allRows().filter(row => {
         const p = row.p || {};
         if (pmFilter && String(p.pm || '') !== pmFilter) return false;
+        if (drafterFilter && (drafterFilter === NO_DRAFTER ? drafterOf(row.e) !== '' : drafterOf(row.e).toLowerCase() !== drafterFilter.toLowerCase())) return false;
         if (statusFilter && statusOf(row.e) !== statusFilter) return false;
         if (!q) return true;
-        return [row.e.project_number, p.project_name, p.pm, row.e.label, row.e.notes, statusOf(row.e)].some(v => String(v || '').toLowerCase().includes(q));
+        return [row.e.project_number, p.project_name, p.pm, row.e.drafter, row.e.label, row.e.notes, statusOf(row.e), row.e.remake ? 'remake' : ''].some(v => String(v || '').toLowerCase().includes(q));
     });
     list.sort((a, b) => compare(a, b, sort.col, sort.dir)
         || compare(a, b, 'need', 'asc')
@@ -138,10 +146,12 @@ function visibleRows() {
 }
 
 // ---- drawing ----------------------------------------------------------------------------------------------------
+const NO_DRAFTER = '(none)';
+const drafterOf = (e) => String(e.drafter || '').trim();
 const COLS = [
-    ['pm', 'PM'], ['num', 'Job #'], ['name', 'Job Name'], ['need', 'Need By Date'], ['kick', 'Kick Off Date'], ['start', 'Start Date'],
+    ['pm', 'PM', 'From the job\'s Project Info'], ['drafter', 'Drafter', 'Who draws the submittal'], ['num', 'Job #'], ['name', 'Job Name'], ['need', 'Need By Date'], ['kick', 'Kick Off Date'], ['start', 'Start Date'],
     ['startDays', 'Days To Start CAD', 'Kick off to CAD start'], ['complete', 'Completion Date'], ['doneDays', 'Days To Complete', 'Start to completion'],
-    ['rev_req', 'Revision Request Date'], ['rev_sub', 'Revised Submittal Date'], ['status', 'Status'], [null, 'Notes'], ['needDays', 'Days Until Need By']
+    ['rev', 'Revisions?', 'Does this submittal need a revision round? No hides the two revision dates'], ['rev_req', 'Revision Request Date'], ['rev_sub', 'Revised Submittal Date'], ['status', 'Status'], [null, 'Notes'], ['needDays', 'Days Until Need By']
 ];
 const num = (n) => n === null ? '' : String(n);
 function needDaysHtml(c) {
@@ -153,6 +163,7 @@ function rowHtml(row) {
     const { e, p } = row, c = calc(row);
     const k = esc(e.key);
     const date = (field, label) => `<input type="date" class="pp-sub-date" data-sub-field="${field}" value="${esc(e[field])}" aria-label="${label}">`;
+    const own = (field, label, jobs) => `<input type="date" class="pp-sub-date pp-sub-date-own" data-sub-field="${field}" value="${esc(e[field])}" aria-label="${label}" title="${label}${jobs ? ' (the job itself: ' + esc(jobs) + ')' : ''}">`;
     const name = p ? esc(p.project_name || '(no name)') : '<em>not in the portal any more</em>';
     const needText = p ? String(p.need_by_date || '').trim() : '';
     const needCell = c.need ? esc(mdy(c.need)) : needText ? `<span class="pp-sub-freetext" title="The need-by on Project Info is not a date, so no day count">${esc(needText)}</span>` : '<span class="pp-sub-blank" title="No need-by on the job\'s Project Info yet">&mdash;</span>';
@@ -160,20 +171,24 @@ function rowHtml(row) {
         ? `<input type="text" class="pp-sub-label" data-sub-field="label" value="${esc(e.label)}" placeholder="which submittal? (e.g. Stair A)" aria-label="Which submittal">` : '';
     return `<tr class="pp-sub-row pp-sub-st-${STATUS_CLASS[c.status]}" data-sub-key="${k}" data-sub-num="${esc(e.project_number)}">
         <td class="pp-sub-pm">${p && p.pm ? esc(p.pm) : '<span class="pp-sub-blank" title="No PM on the job\'s Project Info yet">&mdash;</span>'}</td>
+        <td class="pp-sub-drafter-cell"><input type="text" class="pp-sub-drafter" data-sub-field="drafter" list="pp-sub-drafters" value="${esc(e.drafter)}" placeholder="who?" aria-label="Drafter" autocomplete="off"></td>
         <td class="pp-sub-num">${esc(e.project_number)}</td>
-        <td class="pp-sub-name">${p ? `<a href="project-portal.html?project=${encodeURIComponent(e.project_number)}" data-sub-open="${esc(e.project_number)}" title="Open the job">${name}</a>` : name}${label}</td>
-        <td class="pp-sub-ro">${needCell}</td>
-        <td class="pp-sub-ro">${c.kick ? esc(mdy(c.kick)) : '<span class="pp-sub-blank" title="No kick-off date on the job\'s Project Info yet">&mdash;</span>'}</td>
+        <td class="pp-sub-name">${e.remake ? '<span class="pp-sub-tag-remake" title="Remake: this line has its own kick-off and need-by dates">REMAKE</span> ' : ''}${p ? `<a href="project-portal.html?project=${encodeURIComponent(e.project_number)}" data-sub-open="${esc(e.project_number)}" title="Open the job">${name}</a>` : name}${label}</td>
+        <td class="pp-sub-ro">${e.remake ? own('need_own', 'Need-by date of the remake', needText) : needCell}</td>
+        <td class="pp-sub-ro">${e.remake ? own('kick_own', 'Kick-off date of the remake', p && p.project_date ? mdy(dateOfIso(p.project_date)) : '') : (c.kick ? esc(mdy(c.kick)) : '<span class="pp-sub-blank" title="No kick-off date on the job\'s Project Info yet">&mdash;</span>')}</td>
         <td>${date('start', 'Start date')}</td>
         <td class="pp-sub-calc" data-sub-calc="startDays">${num(c.startDays)}</td>
         <td>${date('complete', 'Completion date')}</td>
         <td class="pp-sub-calc" data-sub-calc="doneDays">${num(c.doneDays)}</td>
-        <td>${date('rev_req', 'Revision request date')}</td>
-        <td>${date('rev_sub', 'Revised submittal date')}</td>
+        <td class="pp-sub-rev-cell"><select class="pp-sub-rev" data-sub-rev aria-label="Revisions needed?" title="Does this submittal need a revision round? No hides the two revision dates."><option value="yes"${e.no_revision ? '' : ' selected'}>Yes</option><option value="no"${e.no_revision ? ' selected' : ''}>No</option></select></td>
+        ${e.no_revision
+        ? '<td colspan="2" class="pp-sub-norev">no revisions needed</td>'
+        : `<td>${date('rev_req', 'Revision request date')}</td>
+        <td>${date('rev_sub', 'Revised submittal date')}</td>`}
         <td class="pp-sub-status" data-sub-calc="status">${esc(c.status)}</td>
         <td class="pp-sub-notes-cell"><textarea class="pp-sub-notes" data-sub-field="notes" rows="1" placeholder="notes" aria-label="Notes">${esc(e.notes)}</textarea></td>
         <td class="pp-sub-calc" data-sub-calc="needDays">${needDaysHtml(c)}</td>
-        <td class="pp-sub-acts"><button type="button" class="pp-sub-act" data-sub-more title="Add another submittal line for this job (e.g. one per stair)"${p ? '' : ' disabled'}>+</button><button type="button" class="pp-sub-act pp-sub-act-x" data-sub-remove title="Take this line off the tracker">&times;</button></td>
+        <td class="pp-sub-acts"><button type="button" class="pp-sub-act pp-sub-act-r${e.remake ? ' pp-sub-act-on' : ''}" data-sub-remake-tick aria-pressed="${e.remake ? 'true' : 'false'}" title="${e.remake ? 'This is a REMAKE line with its own kick-off and need-by dates. Click to go back to the dates of the job.' : 'Remake on a job already drawn or shipped? Click: this line gets its own kick-off and need-by dates, so the day counts are about the remake.'}">R</button><button type="button" class="pp-sub-act" data-sub-more title="Add another submittal line for this job (e.g. one per stair)"${p ? '' : ' disabled'}>+</button><button type="button" class="pp-sub-act pp-sub-act-x" data-sub-remove title="Take this line off the tracker">&times;</button></td>
     </tr>`;
 }
 function fitNotes(root) {
@@ -188,6 +203,12 @@ export function renderSubmittals() {
     const pms = [...new Set(all.map(r => String((r.p || {}).pm || '')).filter(Boolean))].sort();
     const pmSel = $('pp-sub-pm');
     if (pmSel) pmSel.innerHTML = '<option value="">All PMs</option>' + pms.map(n => `<option${n === pmFilter ? ' selected' : ''}>${esc(n)}</option>`).join('');
+    const drafters = [...new Map(all.map(r => drafterOf(r.e)).filter(Boolean).map(n => [n.toLowerCase(), n])).values()].sort((a, b) => a.localeCompare(b));
+    const drSel = $('pp-sub-drafter');
+    if (drSel) drSel.innerHTML = '<option value="">All drafters</option>' + drafters.map(n => `<option${n.toLowerCase() === drafterFilter.toLowerCase() ? ' selected' : ''}>${esc(n)}</option>`).join('')
+        + (all.some(r => !drafterOf(r.e)) ? `<option value="${NO_DRAFTER}"${drafterFilter === NO_DRAFTER ? ' selected' : ''}>No drafter yet</option>` : '');
+    const drList = $('pp-sub-drafters');     // names offered while typing a drafter: the ones in use, then the PMs
+    if (drList) drList.innerHTML = [...new Map([...drafters, ...pms].map(n => [n.toLowerCase(), n])).values()].map(n => `<option value="${esc(n)}"></option>`).join('');
     const stSel = $('pp-sub-status');
     if (stSel) stSel.innerHTML = '<option value="">Every status</option>' + STATUSES.map(s => `<option${s === statusFilter ? ' selected' : ''}>${esc(s)}</option>`).join('');
     // jobs that can still be added: in the portal, not on the tracker (active jobs first)
@@ -204,14 +225,17 @@ export function renderSubmittals() {
     if (head) head.innerHTML = '<tr>' + COLS.map(([col, label, tip]) => col
         ? `<th data-sub-sort="${col}" class="pp-sub-sortable${sort.col === col ? ' pp-sub-sorted' : ''}"${tip ? ` title="${esc(tip)}"` : ''}>${esc(label)}${sort.col === col ? (sort.dir === 'asc' ? ' &#9650;' : ' &#9660;') : ''}</th>`
         : `<th>${esc(label)}</th>`).join('') + '<th></th></tr>';
-    // body — grouped under each PM while the list is sorted by PM (like the sheet's blocks)
-    let html = '', lastPm = null;
+    // body — grouped under each PM (or each drafter) while the list is sorted by that column (like the sheet's blocks)
+    const grouped = sort.col === 'pm' || sort.col === 'drafter';
+    const groupOf = (r) => sort.col === 'drafter' ? drafterOf(r.e).toLowerCase() : String((r.p || {}).pm || '');
+    let html = '', last = null;
     for (const row of rows) {
-        const pm = String((row.p || {}).pm || '');
-        if (sort.col === 'pm' && pm !== lastPm) {
-            const n = rows.filter(r => String((r.p || {}).pm || '') === pm).length;
-            html += `<tr class="pp-sub-group"><td colspan="${COLS.length + 1}">${pm ? esc(pm) : 'No PM on the job yet'} <span>${n} submittal${n === 1 ? '' : 's'}</span></td></tr>`;
-            lastPm = pm;
+        const g = groupOf(row);
+        if (grouped && g !== last) {
+            const n = rows.filter(r => groupOf(r) === g).length;
+            const title = sort.col === 'drafter' ? (g ? 'Drafter: ' + esc(drafterOf(row.e)) : 'No drafter yet') : (g ? 'PM: ' + esc(g) : 'No PM on the job yet');
+            html += `<tr class="pp-sub-group"><td colspan="${COLS.length + 1}">${title} <span>${n} submittal${n === 1 ? '' : 's'}</span></td></tr>`;
+            last = g;
         }
         html += rowHtml(row);
     }
@@ -305,8 +329,18 @@ export function initSubmittalTracker(d) {
     view.addEventListener('change', (ev) => {
         const t = ev.target;
         if (t.id === 'pp-sub-pm') { pmFilter = t.value; renderSubmittals(); return; }
+        if (t.id === 'pp-sub-drafter') { drafterFilter = t.value; renderSubmittals(); return; }
         if (t.id === 'pp-sub-status') { statusFilter = t.value; renderSubmittals(); return; }
         if (t.id === 'pp-sub-add') { if (t.value) addJob(t.value); return; }
+        if (t.dataset && t.dataset.subRev !== undefined) {          // Revisions? Yes / No
+            const row = t.closest('tr[data-sub-key]');
+            const en = entryOfKey(row.dataset.subKey, row.dataset.subNum);
+            if (!en) return;
+            en.no_revision = t.value === 'no';                    // the revision dates typed earlier are kept, only hidden
+            renderSubmittals();
+            saveNow(en);
+            return;
+        }
         if (!(t.dataset && t.dataset.subField) || t.type !== 'date') return;
         const tr = t.closest('tr[data-sub-key]');
         const e = entryOfKey(tr.dataset.subKey, tr.dataset.subNum);
@@ -323,6 +357,14 @@ export function initSubmittalTracker(d) {
         if (th) { const col = th.dataset.subSort; sort = { col, dir: sort.col === col && sort.dir === 'asc' ? 'desc' : 'asc' }; renderSubmittals(); return; }
         const tr = ev.target.closest('tr[data-sub-key]');
         if (!tr) return;
+        if (ev.target.closest('[data-sub-remake-tick]')) {
+            const e = entryOfKey(tr.dataset.subKey, tr.dataset.subNum);
+            if (!e) return;
+            e.remake = !e.remake;                       // the typed remake dates are kept when it is switched off and on again
+            renderSubmittals();
+            await saveNow(e);
+            return;
+        }
         if (ev.target.closest('[data-sub-more]')) { await addExtra(tr.dataset.subNum); return; }
         if (ev.target.closest('[data-sub-remove]')) { await removeLine(tr.dataset.subKey, tr.dataset.subNum); }
     });

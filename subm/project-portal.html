@@ -65,7 +65,7 @@
     <link rel="stylesheet" href="src/styles/variables.css">
     <link rel="stylesheet" href="src/styles/base.css">
     <link rel="stylesheet" href="src/styles/buttons.css">
-    <link rel="stylesheet" href="src/styles/project-portal.css?v=20261207-4">
+    <link rel="stylesheet" href="src/styles/project-portal.css?v=20261207-5">
 
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
 </head>
@@ -163,14 +163,16 @@
                         <circle cx="11" cy="11" r="8"/>
                         <line x1="21" y1="21" x2="16.65" y2="16.65"/>
                     </svg>
-                    <input type="text" id="pp-sub-search" placeholder="Search job, PM, status or notes..." autocomplete="off" />
+                    <input type="text" id="pp-sub-search" placeholder="Search job, PM, drafter, status or notes..." autocomplete="off" />
                 </div>
                 <select id="pp-sub-pm" class="pp-sub-select" aria-label="Show one PM"></select>
+                <select id="pp-sub-drafter" class="pp-sub-select" aria-label="Show one drafter"></select>
+                <datalist id="pp-sub-drafters"></datalist>
                 <select id="pp-sub-status" class="pp-sub-select" aria-label="Show one status"></select>
                 <select id="pp-sub-add" class="pp-sub-select pp-sub-add" aria-label="Add a job to the tracker"></select>
                 <span id="pp-sub-count" class="pp-rm-count"></span>
             </div>
-            <p class="pp-sub-hint">PM, job, need-by date and kick-off date come from each job's Project Info &mdash; change them there (click the job name). Type the start, completion and revision dates and the notes here; the day counts and the status work themselves out. New jobs created in the portal show up here by themselves.</p>
+            <p class="pp-sub-hint">PM, job, need-by date and kick-off date come from each job's Project Info &mdash; change them there (click the job name). Type the drafter, the start, completion and revision dates and the notes here; the day counts and the status work themselves out. New jobs created in the portal show up here by themselves. No revision round on a submittal: set <b>Revisions?</b> to No and its revision dates go away. A remake on a job already drawn or shipped: click <b>R</b> on its line and type the remake's own kick-off and need-by dates.</p>
             <div class="pp-sub-wrap">
                 <table class="pp-sub-table">
                     <thead id="pp-sub-head"></thead>
@@ -1392,7 +1394,7 @@
         <div id="pp-toast" class="pp-toast" hidden></div>
     </div>
 
-    <script type="module" src="src/pages/project-portal/project-portal-page.js?v=20261207-4"></script>
+    <script type="module" src="src/pages/project-portal/project-portal-page.js?v=20261207-5"></script>
     <script type="module" src="src/utils/auto-update.js?v=20261023-1"></script>
 </body>
 </html>

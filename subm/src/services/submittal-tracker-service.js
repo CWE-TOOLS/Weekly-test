@@ -5,9 +5,15 @@
  * stored here. What a PM types (start, completion, revision dates, notes) is kept as one row per submittal in the
  * shared settings table:
  *
- *   submittal:<project>            the job's submittal            { project_number, label, start, complete, rev_req, rev_sub, notes, removed }
+ *   submittal:<project>            the job's submittal            { project_number, label, drafter, start, complete, rev_req, rev_sub, notes, removed }
  *   submittal:<project>#<n>        a further submittal of the job  (same shape; label tells them apart, e.g. "Stair Z Railing")
  *   submittal_tracker              { since }  — jobs created in the portal from that moment on join the tracker by themselves
+ *
+ * `remake: true` (user 2026-12-07) marks a submittal for a REMAKE on a job that was already drawn / shipped: the line then
+ * carries its own kick-off and need-by dates (`kick_own`, `need_own`) instead of the job's, so the day counts are about the remake.
+ *
+ * `no_revision: true` (user 2026-12-07): this submittal needs no revision round - the two revision date boxes are not shown
+ * and the status stops at Complete (dates typed earlier are kept, only ignored).
  *
  * `removed: true` keeps a job off the tracker (so a job taken off does not come back as "new").
  *
@@ -27,7 +33,7 @@ export const SUBMITTAL_PREFIX = 'submittal:';
 export const SUBMITTAL_CONFIG_KEY = 'submittal_tracker';
 export const SUBMITTAL_SIGNAL = 'submittal_tracker';
 /** The fields a PM types. Dates are ISO (yyyy-mm-dd) or ''. */
-export const SUBMITTAL_FIELDS = ['start', 'complete', 'rev_req', 'rev_sub', 'notes'];
+export const SUBMITTAL_FIELDS = ['drafter', 'start', 'complete', 'rev_req', 'rev_sub', 'notes'];
 
 async function getClient() {
     if (!getSupabaseClient()) await initializeSupabase();
@@ -43,8 +49,11 @@ function entryFrom(key, value) {
         project_number: String(v.project_number || (hash > 0 ? rest.slice(0, hash) : rest)),
         extra: hash > 0,                       // a further submittal of the job
         label: String(v.label || ''),
+        drafter: String(v.drafter || ''),      // who draws the submittal (Tim is the drafter; a PM can draw one too)
         start: String(v.start || ''), complete: String(v.complete || ''), rev_req: String(v.rev_req || ''), rev_sub: String(v.rev_sub || ''),
         notes: String(v.notes || ''),
+        no_revision: !!v.no_revision,
+        remake: !!v.remake, kick_own: String(v.kick_own || ''), need_own: String(v.need_own || ''),
         removed: !!v.removed,
         added_at: v.added_at || null
     };
@@ -81,8 +90,8 @@ function announce(projectNumber) {
 
 /** Save one submittal row (whole value). */
 export async function saveSubmittal(entry) {
-    const value = { project_number: entry.project_number, label: entry.label || '', start: entry.start || '', complete: entry.complete || '',
-        rev_req: entry.rev_req || '', rev_sub: entry.rev_sub || '', notes: entry.notes || '', removed: !!entry.removed, added_at: entry.added_at || new Date().toISOString() };
+    const value = { project_number: entry.project_number, label: entry.label || '', drafter: (entry.drafter || '').trim(), start: entry.start || '', complete: entry.complete || '',
+        rev_req: entry.rev_req || '', rev_sub: entry.rev_sub || '', notes: entry.notes || '', no_revision: !!entry.no_revision, remake: !!entry.remake, kick_own: entry.kick_own || '', need_own: entry.need_own || '', removed: !!entry.removed, added_at: entry.added_at || new Date().toISOString() };
     await rest('POST', '?on_conflict=key', [{ key: entry.key, value, updated_at: new Date().toISOString() }]);
     announce(entry.project_number);
 }
