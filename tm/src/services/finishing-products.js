@@ -20,6 +20,12 @@
  * or "c_…" for a product added in the portal (found by its words, else by its name). Quantity = finished face /
  * area × amount (× the coats of the note when perCoat), rounded up to whole units. Every job reads the same row.
  *
+ * A product removed from ONE job's totals (2026-12-07). User: "set it up so that i can remove a product too please.
+ * i see a job that has something that doesn't need to be in the totals". Each product line has "Remove"; the choice
+ * is a row per job, key "finishing_left_out:<project number>" = { v: 1, ids: [product ids] }, read with the rates by
+ * loadFinishingDefs(projectNumber). The product stays defined and every other job still counts it; the removed ones
+ * are listed under the products with "put back". Nothing here touches the Color Log.
+ *
  * @module services/finishing-products
  */
 
@@ -95,10 +101,48 @@ async function readDefs() {
     if (error) throw error;
     return cleanItems(data && data[0] ? data[0].value : null);
 }
-/** Read the stored products and rates. A failed read keeps what was read before (the built-in rules still count). */
-export async function loadFinishingDefs() {
+/**
+ * Read the stored products and rates. A failed read keeps what was read before (the built-in rules still count).
+ * @param {string} [projectNumber] - the job on screen: its removed products are read too (2026-12-07)
+ */
+export async function loadFinishingDefs(projectNumber = '') {
     try { defs = await readDefs(); } catch (err) { logger.error('[finishing] could not read the stored product rates (non-fatal):', err); }
+    const pn = String(projectNumber ?? '').trim();
+    if (pn !== job.pn) job = { pn, out: [] };                      // another job: never the last job's choices
+    if (pn) {
+        try { const out = await readLeftOut(pn); if (job.pn === pn) job = { pn, out }; }
+        catch (err) { logger.error('[finishing] could not read the products removed from this job (non-fatal):', err); }
+    }
     return defs;
+}
+
+// ---------------------------------------------------------------- products removed from one job's totals (2026-12-07)
+/** A test copy (window.__FINISHING_PRODUCTS_KEY set) keeps its choices under a test key, never a real job's row. */
+const leftOutKey = pn => ((typeof window !== 'undefined' && window.__FINISHING_PRODUCTS_KEY) ? 'finishing_left_out_test:' : 'finishing_left_out:') + pn;
+let job = { pn: '', out: [] };  // the job on screen and the product ids its totals leave out
+function cleanIds(value) {
+    const out = [];
+    for (const id of Array.isArray(value?.ids) ? value.ids : []) { const s = String(id ?? '').trim(); if (s && !out.includes(s)) out.push(s); }
+    return out;
+}
+async function readLeftOut(pn) {
+    const c = await client();
+    const { data, error } = await c.from(TABLE).select('key, value').eq('key', leftOutKey(pn));
+    if (error) throw error;
+    return cleanIds(data && data[0] ? data[0].value : null);
+}
+/** Remove a product from the job's totals (out = true) or put it back: read fresh, change, save. */
+async function saveLeftOut(pn, id, out) {
+    const list = await readLeftOut(pn);
+    const i = list.indexOf(id);
+    if (out && i < 0) list.push(id);
+    if (!out && i >= 0) list.splice(i, 1);
+    const c = await client();
+    const { error } = list.length
+        ? await c.from(TABLE).upsert({ key: leftOutKey(pn), value: { v: 1, ids: list }, updated_at: new Date().toISOString() }, { onConflict: 'key' })
+        : await c.from(TABLE).delete().eq('key', leftOutKey(pn));
+    if (error) throw error;
+    if (job.pn === pn) job = { pn, out: list };
 }
 /** Change the stored list: read it fresh, apply, save — so two people defining different products keep both. */
 async function saveDefs(change) {
@@ -254,7 +298,10 @@ export function finishingRows(logs, face, groups = null) {
 export function finishingProductsHtml(logs, face, { cls = 'pp-bt-totals-fin', partial = false, groups = null, scope = '', count = 0 } = {}) {
     if (!noteSegments(logs).length) return '';
     ensureStyle();
-    const rows = finishingRows(logs, face, groups);
+    const all = finishingRows(logs, face, groups);
+    const gone = new Set(job.pn ? job.out : []);                   // removed from this job's totals (2026-12-07)
+    const rows = all.filter(r => !gone.has(r.id));
+    const left = all.filter(r => gone.has(r.id));
     const scopeText = scope ? ` (the ${scope}, ${count} ${count === 1 ? 'casting' : 'castings'})` : '';
     const missing = finishingUnmatched(logs);
     const ff = Math.max(0, num(face));
@@ -264,14 +311,17 @@ export function finishingProductsHtml(logs, face, { cls = 'pp-bt-totals-fin', pa
             : `<b>${esc(r2(r.qty))} ${esc(r.unit)}</b>`;
         const tip = r.noRate ? 'No rate yet — click to set it' : `${r.rateText} — click to see or change the rate`;
         const how = r.noRate ? '' : ` <span class="${cls}-how">— ${esc(r.how)}</span>`;
-        return `<li class="${cls}-row" data-finp-face="${esc(r2(r.ff))}"><button type="button" class="${cls}-label finp-name" data-finp-edit="${esc(r.id)}" title="${esc(tip)}">${esc(r.label)}</button>: ${qty}${how}<span class="${cls}-note">from the log: “${esc(r.notes.join(' / '))}”</span></li>`;
+        const hide = job.pn ? ` <button type="button" class="finp-hide" data-finp-hide="${esc(r.id)}" data-finp-label="${esc(r.label)}" title="Not needed on this job — take it out of this job's totals. Other jobs still count it.">Remove</button>` : '';
+        return `<li class="${cls}-row" data-finp-face="${esc(r2(r.ff))}"><button type="button" class="${cls}-label finp-name" data-finp-edit="${esc(r.id)}" title="${esc(tip)}">${esc(r.label)}</button>: ${qty}${how}${hide}<span class="${cls}-note">from the log: “${esc(r.notes.join(' / '))}”</span></li>`;
     }).join('');
+    const backs = left.map(r => `<button type="button" class="finp-back" data-finp-show="${esc(r.id)}" data-finp-label="${esc(r.label)}" title="Put it back in this job's totals"><s>${esc(r.label)}</s> put back</button>`).join(' ');
     const chips = missing.map(seg => `<button type="button" class="finp-chip" data-finp-add="${esc(seg)}" title="Add this as a product with its rate">“${esc(seg)}”</button>`).join(' ');
-    return `<div class="${cls}" data-finp-face="${esc(r2(ff))}" data-finp-scope="${esc(scope)}">
+    return `<div class="${cls}" data-finp-face="${esc(r2(ff))}" data-finp-scope="${esc(scope)}" data-finp-job="${esc(job.pn)}">
         <div class="${cls}-title">Finishing &amp; sealing products — from the Color Log notes, for ${esc(r2(ff))} sq ft of finished face${esc(scopeText)}${partial ? ' (some inventory rows have no FF sq ft yet)' : ''}</div>
         ${lines ? `<ul class="${cls}-list">${lines}</ul>` : ''}
+        ${backs ? `<div class="finp-out"><span class="finp-missing-label">Removed from this job’s totals:</span> ${backs}</div>` : ''}
         <div class="finp-missing">${missing.length ? `<span class="finp-missing-label">Not counted, no product for:</span> ${chips} ` : ''}<button type="button" class="finp-add" data-finp-add="">+ Add missing product</button></div>
-        <div class="${cls}-foot">Click a product to see or change its rate. A rate is stored once and used by every job. Quantities are rounded up to whole units.</div>
+        <div class="${cls}-foot">Click a product to see or change its rate. A rate is stored once and used by every job. Quantities are rounded up to whole units.${job.pn ? ' “Remove” takes a product out of this job’s totals only.' : ''}</div>
     </div>`;
 }
 
@@ -290,6 +340,13 @@ const STYLE = `
 .finp-add:hover { background: #ccfbf1; }
 .finp-chip { border: 1px dashed #94a3b8; background: #fff; color: #334155; }
 .finp-chip:hover { border-color: #0f766e; color: #0f766e; }
+.finp-hide { font: inherit; font-size: 11px; cursor: pointer; border-radius: 999px; padding: 0 8px; margin-left: 4px; border: 1px solid #cbd5e1; background: #fff; color: #64748b; }
+.finp-hide:hover { border-color: #b91c1c; background: #fef2f2; color: #b91c1c; }
+.finp-out { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; font-size: 12px; }
+.finp-back { font: inherit; font-size: 12px; cursor: pointer; border-radius: 999px; padding: 1px 9px; border: 1px dashed #94a3b8; background: #f8fafc; color: #334155; }
+.finp-back s { color: #94a3b8; }
+.finp-back:hover { border-color: #0f766e; color: #0f766e; }
+.finp-hide:disabled, .finp-back:disabled { opacity: .55; cursor: default; }
 .finp-missing { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; font-size: 12px; }
 .finp-missing-label { color: #64748b; }
 .finp-veil { position: fixed; inset: 0; z-index: 99990; background: rgba(15, 23, 42, .18); }
@@ -312,7 +369,7 @@ const STYLE = `
 .finp-btns .finp-save { background: #0f766e; border-color: #0f766e; color: #fff; }
 .finp-btns .finp-danger { margin-left: auto; border-color: #fca5a5; color: #b91c1c; font-weight: 600; }
 .finp-btns button:disabled { opacity: .55; cursor: default; }
-@media print { .finp-missing, .finp-set, .finp-veil, .finp-pop { display: none !important; } .finp-name { text-decoration: none; } }
+@media print { .finp-missing, .finp-set, .finp-hide, .finp-out, .finp-veil, .finp-pop { display: none !important; } .finp-name { text-decoration: none; } }
 `;
 function ensureStyle() {
     if (typeof document === 'undefined' || document.getElementById('finp-style')) return;
@@ -335,14 +392,34 @@ export function initFinishingEditor(opts = {}) {
     if (!first || typeof document === 'undefined') return;
     ensureStyle();
     document.addEventListener('click', (e) => {
-        const btn = e.target.closest && e.target.closest('[data-finp-edit], [data-finp-add]');
+        const btn = e.target.closest && e.target.closest('[data-finp-edit], [data-finp-add], [data-finp-hide], [data-finp-show]');
         if (!btn) return;
         e.preventDefault();
+        if (btn.hasAttribute('data-finp-hide') || btn.hasAttribute('data-finp-show')) { leftOutClick(btn); return; }
         const face = num(btn.closest('[data-finp-face]')?.dataset.finpFace, 0);
         const scope = btn.closest('[data-finp-scope]')?.dataset.finpScope || '';     // 'job' | 'phase' while the totals box adds up more than the casting
         if (btn.hasAttribute('data-finp-edit')) openPop(btn, { id: btn.getAttribute('data-finp-edit'), face, scope });
         else openPop(btn, { id: null, name: btn.getAttribute('data-finp-add') || '', face, scope });
     });
+}
+
+/** "Remove" on a product line, or "put back" under the list: this job only, the product itself is not changed. */
+async function leftOutClick(btn) {
+    const pn = btn.closest('[data-finp-job]')?.dataset.finpJob || '';
+    const out = btn.hasAttribute('data-finp-hide');
+    const id = btn.getAttribute(out ? 'data-finp-hide' : 'data-finp-show');
+    const label = btn.getAttribute('data-finp-label') || 'The product';
+    if (!pn || !id || btn.disabled) return;
+    btn.disabled = true;
+    try {
+        await saveLeftOut(pn, id, out);
+        sayToast(out ? `${label}: removed from this job’s totals. “Put back” is under the product list.` : `${label}: back in this job’s totals.`);
+        changed();
+    } catch (err) {
+        logger.error('[finishing] saving the removed products of the job failed:', err);
+        btn.disabled = false;
+        sayToast('Could not save: ' + (err?.message || err) + '. Nothing was changed.', 'error');
+    }
 }
 
 function sayToast(msg, kind = 'success') { try { editorOpts?.toast?.(msg, kind); } catch (err) { /* a toast never blocks a save */ } }

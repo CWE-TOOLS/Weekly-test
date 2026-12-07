@@ -782,12 +782,12 @@ function describeSizes(plan) {
 // ======================================================================
 async function loadData() {
     const [ps, cs, cl, bt, tr, inv, jig, fin] = await Promise.all(
-        ['projects-service.js', 'castings-service.js', 'color-log-service.js', 'batch-ticket-service.js', 'tracking-service.js', 'inventory-service.js', 'jig-list-service.js?v=20261124-2', 'finishing-products.js?v=20261130-2']
+        ['projects-service.js', 'castings-service.js', 'color-log-service.js', 'batch-ticket-service.js', 'tracking-service.js', 'inventory-service.js', 'jig-list-service.js?v=20261124-2', 'finishing-products.js?v=20261207-2']
             .map(f => import(SERVICES + f))
     );
     S.svc = { ps, bt, inv, jig, fin };
     // 2026-11-24: products and rates defined in the portal (one shared settings row); a saved rate redraws the page
-    await fin.loadFinishingDefs();
+    await fin.loadFinishingDefs(PROJECT_NUMBER);   // + the products removed from this job's totals (2026-12-07)
     fin.initFinishingEditor({ onChange: () => render(), toast: (msg, kind) => toast(msg, kind === 'error') });
     if (!S.sizingLoaded) {
         S.sizingLoaded = true;
