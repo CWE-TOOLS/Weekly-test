@@ -7287,8 +7287,9 @@ body.pp-clay-zoom-open { overflow: hidden; }
 .pp-sub-sortable:hover { background: #e2e8f0; }
 .pp-sub-sorted { color: #1d4ed8; }
 .pp-sub-table td { padding: 5px 6px; border-bottom: 1px solid #e2e8f0; vertical-align: middle; }
-.pp-sub-group td { padding: 7px 10px; font-weight: 700; font-size: 13px; color: #0f172a; background: #e2e8f0; border-top: 2px solid #94a3b8; }
-.pp-sub-group td span { margin-left: 8px; font-weight: 500; font-size: 12px; color: #475569; }
+.pp-sub-group td { padding: 10px 12px; font-weight: 800; font-size: 15px; letter-spacing: 0.02em; color: #fff; background: #1e293b; border-top: 14px solid #fff; border-bottom: 3px solid #0f172a; }
+.pp-sub-group:first-child td { border-top: 0; }
+.pp-sub-group td span { margin-left: 10px; font-weight: 500; font-size: 12.5px; letter-spacing: 0; color: #cbd5e1; }
 /* the row colours of the Google Sheet: Complete green, Not Started red, Revision Requested orange */
 .pp-sub-st-complete td { background: #c8e6c8; }
 .pp-sub-st-notstarted td { background: #f4c2c2; }
