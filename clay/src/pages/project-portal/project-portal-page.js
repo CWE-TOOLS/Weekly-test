@@ -6852,7 +6852,8 @@ async function onClayBasePcsChange(e) {
     // the forms of this type change shape: their saved spots are forgotten
     const ids = (currentCastingComponents.get(clSelectedCastingId) || []).filter(c => (c.type || '').trim().toLowerCase() === t).map(c => c.id);
     if (await clChangeForms(cfg => { if (n >= 2) cfg.pcs[t] = n; else delete cfg.pcs[t]; }, ids))
-        showToast(n >= 2 ? `${name}: ${n} pieces on one base, on this casting.` : `${name}: each piece on a base of its own again.`, 'success', 5000);
+        showToast(n > ids.length ? `${name}: ${n} per base, but the Casting Inventory has only ${ids.length} on this casting. Only those are drawn; check the number.`
+            : n >= 2 ? `${name}: ${n} pieces on one base, on this casting.` : `${name}: each piece on a base of its own again.`, n > ids.length ? 'warning' : 'success', n > ids.length ? 9000 : 5000);
     else renderClayBaseNote();
 }
 async function onClayBaseBarClick(e) {
@@ -6933,7 +6934,15 @@ function renderClayBaseNote() {
     const pcsBad = clFormProblems.filter(p => p.kind === 'pcs').map(p => `${p.type}: ${p.n} pieces do not fit on one base ${inchesText(Math.max(p.w, p.l))}\u00d7${inchesText(Math.min(p.w, p.l))}\u2033`);
     const warn = (bad.length ? `<span class="pp-clay-base-bad" title="A base cannot be smaller than the concrete it holds: the wrong part was measured, or a size was mistyped. Correct Base L / Base W on the type master list (Casting Inventory tab). Until then these forms are drawn at inventory size + mold offset.">BASE SIZE NOT USED — ${bad.map(escapeHtml).join(' \u00b7 ')}. Drawn at inventory size + mold offset; correct it on the type master list.</span>` : '')
         + (pcsBad.length ? `<span class="pp-clay-base-bad" title="The number typed in 'per base' is more than fits on the base size of the type master list. Until the number is corrected here, or the base size on the master list, these are drawn one piece per base.">PIECES PER BASE NOT USED — ${pcsBad.map(escapeHtml).join(' \u00b7 ')}. Drawn one piece per base; correct the "per base" number above.</span>` : '');
-    el.innerHTML = masterLine + ownLine + (warn ? `<div class="pp-clay-base-line">${warn}</div>` : '');
+    // "per base" asks for more pieces than there are (user 2026-12-08: "is there a warning if you try to place more
+    // than the casting inventory shows"). Only the pieces of the Casting Inventory are ever drawn; this says so.
+    const nShown = new Map();
+    for (const c of clCompsOfDay()) { const k = (c.type || '').trim(); if (k) nShown.set(k, (nShown.get(k) || 0) + 1); }
+    const where = clMultiDay() ? `Day ${clDayN}` : 'the Casting Inventory';
+    const pcsOver = [...mine].filter(([t, b]) => !baseIgnored(clFormsCfg, t) && b.pcs >= 2 && (nShown.get(t) || 0) >= 1 && b.pcs > nShown.get(t))
+        .map(([t, b]) => `${t}: ${b.pcs} per base, but ${where} has only ${nShown.get(t)}`);
+    const overWarn = pcsOver.length ? `<span class="pp-clay-base-bad" title="The 'per base' number is higher than the pieces of this type the Casting Inventory holds for this casting${clMultiDay() ? ' on this cast day' : ''}. Only the pieces of the inventory are drawn. Lower the number, or add the pieces on the Casting Inventory tab.">PER BASE IS MORE THAN THE INVENTORY \u2014 ${pcsOver.map(escapeHtml).join(' \u00b7 ')}. Only the inventory's pieces are drawn; check the number or the inventory.</span>` : '';
+    el.innerHTML = masterLine + ownLine + (warn || overWarn ? `<div class="pp-clay-base-line">${warn}${overWarn}</div>` : '');
 }
 // ---- "Add a base": a board and the pieces on it (2026-12-08) ----
 let clAbEl = null, clAbBaseId = null, clAbPieces = [];
