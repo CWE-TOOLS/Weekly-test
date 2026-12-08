@@ -38,8 +38,8 @@
   /* Tracking Item Header Colors - Saturated, grouped by category */
   /* Tracking column header colors — POSITIONAL by data-tracking-index, which is
      the item's position in TRACKING_ITEMS. Keep in sync with that array and with
-     COLUMN_GROUPS (Classroom 0-2, Project Manager 3-9, Fab Coordinator 10-15,
-     Engineering 16-20, Release 21). */
+     COLUMN_GROUPS (Classroom 0-2, Project Manager 3-9, Fab Coordinator 10-14,
+     Engineering 15-20, Release 21). */
   --tracking-0-color: #B39DDB;   /* Classroom #1 - Purple */
   --tracking-1-color: #B39DDB;   /* Classroom #2 - Purple */
   --tracking-2-color: #B39DDB;   /* Classroom #3 - Purple */
@@ -53,9 +53,9 @@
   --tracking-10-color: #FFF59D;  /* Labels - Pastel Yellow (Fab Coordinator) */
   --tracking-11-color: #FFF59D;  /* Final Tracking - Pastel Yellow (Fab Coordinator) */
   --tracking-12-color: #FFF59D;  /* Batching Sheets - Pastel Yellow (Fab Coordinator) */
-  --tracking-13-color: #FFF59D;  /* Casting Layout - Pastel Yellow (Fab Coordinator) */
-  --tracking-14-color: #FFF59D;  /* Shop Folder Cover - Pastel Yellow (Fab Coordinator) */
-  --tracking-15-color: #FFF59D;  /* Mitti QC Template - Pastel Yellow (Fab Coordinator) */
+  --tracking-13-color: #FFF59D;  /* Shop Folder Cover - Pastel Yellow (Fab Coordinator) */
+  --tracking-14-color: #FFF59D;  /* Mitti QC Template - Pastel Yellow (Fab Coordinator) */
+  --tracking-15-color: #A5D6A7;  /* Casting Layout - Green (Engineering, since 2026-12-08) */
   --tracking-16-color: #A5D6A7;  /* Inflow Sales Ticket - Green (Engineering) */
   --tracking-17-color: #A5D6A7;  /* 3D Drawings/Parts List - Green (Engineering) */
   --tracking-18-color: #A5D6A7;  /* Toolpath Program - Green (Engineering) */
@@ -852,9 +852,9 @@ html {
 .tracking-item-header[data-tracking-index="10"] { background-color: var(--tracking-10-color); } /* Labels (Fab Coordinator) */
 .tracking-item-header[data-tracking-index="11"] { background-color: var(--tracking-11-color); } /* Final Tracking */
 .tracking-item-header[data-tracking-index="12"] { background-color: var(--tracking-12-color); } /* Batching Sheets */
-.tracking-item-header[data-tracking-index="13"] { background-color: var(--tracking-13-color); } /* Casting Layout */
-.tracking-item-header[data-tracking-index="14"] { background-color: var(--tracking-14-color); } /* Shop Folder Cover */
-.tracking-item-header[data-tracking-index="15"] { background-color: var(--tracking-15-color); } /* Mitti QC Template */
+.tracking-item-header[data-tracking-index="13"] { background-color: var(--tracking-13-color); } /* Shop Folder Cover */
+.tracking-item-header[data-tracking-index="14"] { background-color: var(--tracking-14-color); } /* Mitti QC Template */
+.tracking-item-header[data-tracking-index="15"] { background-color: var(--tracking-15-color); } /* Casting Layout (Engineering) */
 .tracking-item-header[data-tracking-index="16"] { background-color: var(--tracking-16-color); } /* Inflow Sales Ticket (Engineering) */
 .tracking-item-header[data-tracking-index="17"] { background-color: var(--tracking-17-color); } /* 3D Drawings/Parts List */
 .tracking-item-header[data-tracking-index="18"] { background-color: var(--tracking-18-color); } /* Toolpath Program */

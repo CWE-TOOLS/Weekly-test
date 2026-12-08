@@ -8,7 +8,7 @@
  */
 
 import { getMonday, getWeekMonth, getWeekOfMonth } from '../../utils/date-utils.js';
-import { TRACKING_ITEMS, TRACKING_ITEM_LABELS, TRACKING_ITEM_ABBREVIATIONS, STATUS, STATUS_DISPLAY, FOLDABLE_ITEMS, defaultStatusOf } from '../../config/releasability-config.js?v=20261119-1';
+import { TRACKING_ITEMS, TRACKING_ITEM_LABELS, TRACKING_ITEM_ABBREVIATIONS, STATUS, STATUS_DISPLAY, FOLDABLE_ITEMS, defaultStatusOf } from '../../config/releasability-config.js?v=20261208-4';
 import { isWeekCollapsed } from './releasability-state.js';
 import { AUTO_MILESTONES, PORTAL_MANUAL_MILESTONES, BOARD_TAG_OVERRIDE, MS_TO_BOARD, milestonesApply, MILESTONE_HOW } from '../../config/milestones-config.js';
 
@@ -145,8 +145,8 @@ export function renderReleasabilityGrid(projects, manualWeeks = []) {
 const COLUMN_GROUPS = [
   { label: 'Classroom', startIndex: 0, endIndex: 2, className: 'group-classroom' },
   { label: 'Project Manager', startIndex: 3, endIndex: 9, className: 'group-pm' },
-  { label: 'Fab Coordinator', startIndex: 10, endIndex: 15, className: 'group-fab-coordinator' },
-  { label: 'Engineering', startIndex: 16, endIndex: 20, className: 'group-engineering' },
+  { label: 'Fab Coordinator', startIndex: 10, endIndex: 14, className: 'group-fab-coordinator' },
+  { label: 'Engineering', startIndex: 15, endIndex: 20, className: 'group-engineering' },   // Casting Layout is Engineering's since 2026-12-08
   { label: 'Release', startIndex: 21, endIndex: 21, className: 'group-release' }
 ];
 
