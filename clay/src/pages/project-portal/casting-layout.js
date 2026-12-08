@@ -483,7 +483,7 @@ export function packPieces(pieces, baseW, baseL) {
  * base become ONE entry that carries `form` (the base size and the pieces on it) under the id of its first piece,
  * so saved spots, dragging and the cast-day split keep working by that id.
  *   1. the boards added on the tab (cfg.bases): the listed pieces that are in `components`;
- *   2. "pieces per base" of the type (bases[type].pcs, from the type master list): that many pieces of the type on
+ *   2. "pieces per base" of the type (bases[type].pcs, typed in the bar of the tab): that many pieces of the type on
  *      each base, in list order; a single piece left over keeps its own base. Pieces that do not fit the base that
  *      many at a time are drawn one per base and reported.
  * @param {Array<Object>} components - casting_components rows (of one cast day)

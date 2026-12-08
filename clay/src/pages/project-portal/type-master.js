@@ -112,9 +112,6 @@ function cleanEntry(e) {
         cu_ft: num(e?.cu_ft), ff_sq_ft: num(e?.ff_sq_ft)
     };
     for (const f of BASE_KEPT) if (!blank(e?.[f])) out[f] = String(e[f]).trim();
-    // Pcs / base (2026-12-08): how many pieces of this type are cast on ONE base. Kept only when 2 or more.
-    const bp = parseInt(e?.base_pcs, 10);
-    if (Number.isFinite(bp) && bp >= 2) out.base_pcs = Math.min(bp, 99);
     const fp = cleanFusionPrev(e?.fusion_prev);
     if (fp) out.fusion_prev = fp;
     return out;
@@ -257,7 +254,7 @@ export async function loadTypeMasterBases(refs) {
         for (const [id, ks] of want) {
             const key = ks.find(k => lists.has(k));
             const m = new Map();
-            if (key) for (const e of lists.get(key)) if (!blank(e.type) && !blank(e.base_length) && !blank(e.base_width)) m.set(norm(e.type), { length: e.base_length, width: e.base_width, pcs: e.base_pcs });
+            if (key) for (const e of lists.get(key)) if (!blank(e.type) && !blank(e.base_length) && !blank(e.base_width)) m.set(norm(e.type), { length: e.base_length, width: e.base_width });
             out.set(id, m);
         }
     } catch (err) {
@@ -450,7 +447,6 @@ function rowHtml(e) {
         ${inp('ff_sq_ft', 'type="number" step="any" min="0"', '0')}
         ${baseInp(e, 'base_length', 'Base L')}
         ${baseInp(e, 'base_width', 'Base W')}
-        <input type="number" class="pp-tm-in pp-tm-basepcs" data-tm-field="base_pcs" min="1" max="99" step="1" placeholder="1" title="How many pieces of this type are cast on ONE base. Blank or 1 = each piece has a base of its own. The Casting Layout tab then draws that many pieces on each base. Master list only." value="${e.base_pcs ?? ''}">
         <span class="pp-tm-status" data-tm-status>${statusHtml(e)}</span>
         <button type="button" class="pp-tm-del" data-tm="del" title="Take this type off the master list (casting rows keep it)" aria-label="Remove type">&times;</button>
     </div>`;
@@ -489,7 +485,7 @@ export function renderTypeMaster() {
     const body = !isOpen ? '' : `
         <div class="pp-tm-body">
             ${types.length ? '' : `<p class="pp-tm-hint">Enter every type of this ${scopeWord()} with the total quantity the ${scopeWord()} needs. <b>Type</b> and <b>Qty</b> are enough: the other boxes can be filled in later, here or in a casting. Once a type is on the list, the castings pick their types from it and a type can no longer go past its total by accident.</p>`}
-            ${types.length ? `<div class="pp-tm-row pp-tm-headrow"><span><input type="checkbox" class="pp-tm-tick" data-tm-tickall title="Tick every type / clear the ticks" aria-label="Tick every type"></span><span>Type</span><span>Qty</span><span>Description</span><span>Width</span><span>Length</span><span title="Projected square feet: Width x Length (inches) / 144 x Qty. Worked out by itself, nothing to type.">Proj Sq Ft</span><span>Color</span><span>Cu Ft</span><span>FF Sq Ft</span><span title="Length of the part named BASE in the type's form, in inches. Typed here or sent from Fusion by the Cubic Calculator. Master list only.">Base L</span><span title="Width of the part named BASE in the type's form, in inches. Typed here or sent from Fusion by the Cubic Calculator. Master list only.">Base W</span><span title="Pieces per base: how many pieces of this type are cast on ONE base. Blank = 1. The Casting Layout tab draws that many pieces on each base. Master list only.">Pcs / base</span><span>In the castings</span><span></span></div>` : ''}
+            ${types.length ? `<div class="pp-tm-row pp-tm-headrow"><span><input type="checkbox" class="pp-tm-tick" data-tm-tickall title="Tick every type / clear the ticks" aria-label="Tick every type"></span><span>Type</span><span>Qty</span><span>Description</span><span>Width</span><span>Length</span><span title="Projected square feet: Width x Length (inches) / 144 x Qty. Worked out by itself, nothing to type.">Proj Sq Ft</span><span>Color</span><span>Cu Ft</span><span>FF Sq Ft</span><span title="Length of the part named BASE in the type's form, in inches. Typed here or sent from Fusion by the Cubic Calculator. Master list only.">Base L</span><span title="Width of the part named BASE in the type's form, in inches. Typed here or sent from Fusion by the Cubic Calculator. Master list only.">Base W</span><span>In the castings</span><span></span></div>` : ''}
             ${shown().map(rowHtml).join('')}
             <div class="pp-tm-tickbar" data-tm-tickbar hidden></div>
             <div class="pp-tm-actions">
@@ -937,17 +933,6 @@ async function commitMasterField(el) {
     const f = el.dataset.tmField;
     if (f === 'type') return commitTypeName(e, el);
     if (f === 'color_log_id' && ticked.has(e.id) && ticked.size > 1) return commitColorOnTicked(el);
-    if (f === 'base_pcs') {
-        // Pcs / base (2026-12-08): master list only, like the base size. Nothing follows on the casting rows; the
-        // Casting Layout tab reads it, and a layout printed before the change is looked at again.
-        const n = parseInt(el.value, 10);
-        const v = Number.isFinite(n) && n >= 2 ? Math.min(n, 99) : null;
-        el.value = v ?? '';
-        if ((e.base_pcs ?? null) === v) return;
-        mutate(opSet(e.id, { base_pcs: v }, { ...e }));
-        try { ctx.basesChanged && ctx.basesChanged(); } catch (_) { /* optional */ }
-        return;
-    }
     const before = e[f];
     let val;
     if (f === 'qty') { const n = parseInt(el.value, 10); val = Number.isFinite(n) && n >= 0 ? n : null; el.value = val ?? ''; }

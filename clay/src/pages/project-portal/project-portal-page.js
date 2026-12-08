@@ -130,7 +130,7 @@ import {
     setClassroomTasksOrder
 } from '../../services/classroom-tasks-service.js';
 import { renderCastingLayout, computeLayoutRects, parseDimension, resolveBase, tableBlockRects, buildForms, packPieces, CASTING_AREAS } from './casting-layout.js?v=20261208-1';
-import { LAYOUT_FORMS_PREFIX, normLayoutForms, layoutFormsStore, baseIgnored, pcsPerBase, layoutFormsBasesText, newBaseId } from '../../utils/layout-forms.js?v=20261208-1';
+import { LAYOUT_FORMS_PREFIX, normLayoutForms, layoutFormsStore, baseIgnored, basePcs, pcsPerBase, layoutFormsBasesText, newBaseId } from '../../utils/layout-forms.js?v=20261208-2';
 import { attachLayoutDrag } from './casting-layout-drag.js?v=20261208-1';
 import { LAYOUT_DAYS_PREFIX, normLayoutDays, resolveLayoutDays, layoutDayRows, layoutDaysEmpty, layoutDaysCanon, castDayDates, layoutDayOf, layoutDaysSplit, layoutDaySide, placeKeys, inventoryPieceRows, inventoryRowsOfDay, batchDaysStamp, batchDaysPrinted, batchDaysNote, batchDaysChanged } from '../../utils/layout-days.js?v=20261203-1';
 import { REPAIR_KIT_PREFIX, REPAIR_KIT_LABEL, normRepairKit, repairKitStates, repairKitAfterClick, repairKitAfterPrint, repairKitToStore } from '../../utils/repair-kit.js?v=20261125-7';
@@ -153,7 +153,7 @@ import {
 import { registerRefreshHandler, isPortalChange, isOwnSignal, signalInfo } from '../../services/supabase-service.js';
 import { initSubmittalTracker, loadAndRenderSubmittals, flushSubmittalSaves, submittalsLiveReload } from './submittal-tracker-view.js?v=20261207-8';
 // Type master list (2026-11-11): the job's types + totals above the castings; casting rows pick their type from it.
-import { initTypeMaster, loadTypeMaster, renderTypeMaster, refreshTypeMasterStatus, typeMasterActive, typeCellHtml, typeMasterOverCheck, typeMasterPasteCheck, typeMasterMissing, typeMasterEntries, typeMasterFillButtonHtml, typeMasterFill, typeMasterKey, typeMasterNewerPillHtml, loadTypeMasterBases, typeMasterTakeFusion, TM_NEW } from './type-master.js?v=20261208-1';
+import { initTypeMaster, loadTypeMaster, renderTypeMaster, refreshTypeMasterStatus, typeMasterActive, typeCellHtml, typeMasterOverCheck, typeMasterPasteCheck, typeMasterMissing, typeMasterEntries, typeMasterFillButtonHtml, typeMasterFill, typeMasterKey, typeMasterNewerPillHtml, loadTypeMasterBases, typeMasterTakeFusion, TM_NEW } from './type-master.js?v=20261207-1';
 import { initInventorySearch, renderInventorySearch } from './inventory-search.js?v=20261116-1';
 import '../../utils/number-wheel-guard.js';   // the mouse wheel must not change a focused hour box (user 2026-11-03)
 
@@ -6762,7 +6762,7 @@ function clEffBases(castingId, components, hand, cfg = null) {
         if (!type || (out[type] && out[type].master)) continue;
         const m = master.get(type.toLowerCase());
         if (!m) continue;
-        const pcs = pcsPerBase(m.pcs);
+        const pcs = basePcs(cfg, type);                 // pieces per base: set on this tab, per casting
         if (baseIgnored(cfg, type)) {
             // the master's size is left out on this casting (2026-12-08): a size typed on this tab still counts,
             // and keeps the type's pieces per base
@@ -6781,7 +6781,8 @@ function clOwnBases() { return clEffBases(clSelectedCastingId, currentCastingCom
 // base dims. or maybe both"; "think of penn med. full sheets of whatever fits. so option 3 should be the ability to
 // add a form base and all the types that fit on it. that should be done in casting layout"; ignore: "both" (per
 // type and the whole casting). One settings row per casting (utils/layout-forms.js): which master base sizes are
-// left out here, and the boards added here with their pieces. "Pcs / base" of a type lives on the type master list.
+// left out here, how many pieces of a type go on one base ("PCS/BASE needs to live in the layout"), and the boards
+// added here with their pieces. The type master list holds the base SIZE only.
 // The forms the tab draws come from buildForms(): pieces that share a base are ONE form under their first piece's id.
 let clFormsCfg = normLayoutForms(null);
 let clFormsCfgOthers = new Map();    // castingId -> the same setting of the other castings of the cast day
@@ -6837,9 +6838,22 @@ function clMasterBasesOfCasting() {
         const m = master.get(t.toLowerCase());
         if (!m) continue;
         const l = parseDimension(m.length), w = parseDimension(m.width);
-        if (l > 0 && w > 0) out.set(t, { w, l, master: true, pcs: pcsPerBase(m.pcs) });
+        if (l > 0 && w > 0) out.set(t, { w, l, master: true, pcs: basePcs(clFormsCfg, t) });
     }
     return out;
+}
+/** "per base" typed on a type's chip: that many pieces of the type are cast on one base, on this casting. */
+async function onClayBasePcsChange(e) {
+    const inp = e.target.closest('[data-clay-base-pcs]');
+    if (!inp) return;
+    const name = inp.dataset.clayBasePcs, t = name.trim().toLowerCase();
+    const n = pcsPerBase(inp.value);
+    if (n === basePcs(clFormsCfg, name)) { renderClayBaseNote(); return; }
+    // the forms of this type change shape: their saved spots are forgotten
+    const ids = (currentCastingComponents.get(clSelectedCastingId) || []).filter(c => (c.type || '').trim().toLowerCase() === t).map(c => c.id);
+    if (await clChangeForms(cfg => { if (n >= 2) cfg.pcs[t] = n; else delete cfg.pcs[t]; }, ids))
+        showToast(n >= 2 ? `${name}: ${n} pieces on one base, on this casting.` : `${name}: each piece on a base of its own again.`, 'success', 5000);
+    else renderClayBaseNote();
 }
 async function onClayBaseBarClick(e) {
     const chip = e.target.closest('[data-clay-base-type]');
@@ -6880,23 +6894,29 @@ function renderClayBaseNote() {
         el = document.createElement('div'); el.id = 'pp-clay-base-note'; el.className = 'pp-clay-base-note';
         anchor.insertAdjacentElement('afterend', el);
         el.addEventListener('click', onClayBaseBarClick);
+        el.addEventListener('change', onClayBasePcsChange);
     }
     const mine = clMasterBasesOfCasting();
     const bad = clBadBases(), badTypes = new Set(bad.map(x => x.split(':')[0]));
     const allOff = !!clFormsCfg.ignoreAll;
+    const nOfType = new Map();
+    for (const c of currentCastingComponents.get(clSelectedCastingId) || []) { const k = (c.type || '').trim(); if (k) nOfType.set(k, (nOfType.get(k) || 0) + 1); }
     const chips = [...mine].map(([t, b]) => {
         const off = baseIgnored(clFormsCfg, t);
         const tip = off
             ? `${t}: the base size of the type master list (${baseWords(b)}) is NOT used on this casting. Its forms are drawn at inventory size + mold offset.${allOff ? ' "Use the base sizes again" switches them back on.' : ' Click to use it again.'}`
-            : `${t}: drawn at the real base size ${baseWords(b)} from the type master list (Casting Inventory tab). No mold offset is added, the space between forms still is.${b.pcs >= 2 ? ` ${b.pcs} pieces on each base (Pcs / base on the master list).` : ''} Click to ignore this base size on this casting.`;
-        return `<button type="button" class="pp-clay-base-chip${off ? ' pp-clay-base-off' : ''}${badTypes.has(t) ? ' pp-clay-base-chipbad' : ''}" data-clay-base-type="${escapeAttr(t)}" aria-pressed="${off ? 'false' : 'true'}"${allOff ? ' disabled' : ''} title="${escapeAttr(tip)}"><b>${escapeHtml(t)}</b> ${escapeHtml(baseWords(b))}${b.pcs >= 2 ? ` \u00b7 ${b.pcs} per base` : ''}${off ? ' <i>ignored</i>' : ''}</button>`;
+            : `${t}: drawn at the real base size ${baseWords(b)} from the type master list (Casting Inventory tab). No mold offset is added, the space between forms still is.${b.pcs >= 2 ? ` ${b.pcs} pieces on each base.` : ''} Click to ignore this base size on this casting.`;
+        // "per base": only where this casting has 2+ pieces of the type, and the base size is in use
+        const pcsBox = (nOfType.get(t) || 0) >= 2 && !off
+            ? `<label class="pp-clay-base-pcs" title="${escapeAttr(`How many ${t} pieces are cast on ONE base, on this casting (it has ${nOfType.get(t)}). Blank or 1 = each piece on a base of its own.`)}"><input type="number" min="1" max="99" step="1" placeholder="1" data-clay-base-pcs="${escapeAttr(t)}" value="${b.pcs >= 2 ? b.pcs : ''}" aria-label="${escapeAttr(t)} pieces per base"> per base</label>` : '';
+        return `<span class="pp-clay-base-grp"><button type="button" class="pp-clay-base-chip${off ? ' pp-clay-base-off' : ''}${badTypes.has(t) ? ' pp-clay-base-chipbad' : ''}" data-clay-base-type="${escapeAttr(t)}" aria-pressed="${off ? 'false' : 'true'}"${allOff ? ' disabled' : ''} title="${escapeAttr(tip)}"><b>${escapeHtml(t)}</b> ${escapeHtml(baseWords(b))}${off ? ' <i>ignored</i>' : ''}</button>${pcsBox}</span>`;
     }).join('');
     const anyOn = [...mine.keys()].some(t => !baseIgnored(clFormsCfg, t));
     const masterLine = !mine.size ? '' : `<div class="pp-clay-base-line">
             <span class="pp-clay-base-lead" title="Base L / Base W of the type master list (Casting Inventory tab), typed there or sent from Fusion. A form with a base size is drawn at that size: the mold offset is not added, the space between forms still is.">Base sizes from the type master list</span>
             ${chips}
             <button type="button" class="pp-clay-base-all" data-clay-base-all="${allOff ? 'use' : 'ignore'}" title="${allOff ? 'Draw the forms of this casting at the base sizes of the type master list again' : 'Leave out EVERY base size of the type master list on this casting: all forms are drawn at inventory size + mold offset. The master list itself is not changed.'}">${allOff ? 'Use the base sizes again' : 'Ignore all base sizes'}</button>
-            <span class="pp-clay-base-hint">${anyOn ? 'no mold offset on these \u00b7 click one to ignore it on this casting' : 'all ignored on this casting: forms drawn at inventory size + mold offset'}</span>
+            <span class="pp-clay-base-hint">${anyOn ? 'no mold offset on these \u00b7 click a size to ignore it on this casting \u00b7 "per base" = pieces cast on one base' : 'all ignored on this casting: forms drawn at inventory size + mold offset'}</span>
         </div>`;
     const dayIds = new Set(clCompsOfDay().map(c => c.id));
     const allIds = new Set((currentCastingComponents.get(clSelectedCastingId) || []).map(c => c.id));
@@ -6912,7 +6932,7 @@ function renderClayBaseNote() {
         </div>`;
     const pcsBad = clFormProblems.filter(p => p.kind === 'pcs').map(p => `${p.type}: ${p.n} pieces do not fit on one base ${inchesText(Math.max(p.w, p.l))}\u00d7${inchesText(Math.min(p.w, p.l))}\u2033`);
     const warn = (bad.length ? `<span class="pp-clay-base-bad" title="A base cannot be smaller than the concrete it holds: the wrong part was measured, or a size was mistyped. Correct Base L / Base W on the type master list (Casting Inventory tab). Until then these forms are drawn at inventory size + mold offset.">BASE SIZE NOT USED — ${bad.map(escapeHtml).join(' \u00b7 ')}. Drawn at inventory size + mold offset; correct it on the type master list.</span>` : '')
-        + (pcsBad.length ? `<span class="pp-clay-base-bad" title="The type master list says this many pieces go on one base, but that many do not fit on the base size it holds. Until Pcs / base or the base size is corrected there (Casting Inventory tab), these are drawn one piece per base.">PIECES PER BASE NOT USED — ${pcsBad.map(escapeHtml).join(' \u00b7 ')}. Drawn one piece per base; correct it on the type master list.</span>` : '');
+        + (pcsBad.length ? `<span class="pp-clay-base-bad" title="The number typed in 'per base' is more than fits on the base size of the type master list. Until the number is corrected here, or the base size on the master list, these are drawn one piece per base.">PIECES PER BASE NOT USED — ${pcsBad.map(escapeHtml).join(' \u00b7 ')}. Drawn one piece per base; correct the "per base" number above.</span>` : '');
     el.innerHTML = masterLine + ownLine + (warn ? `<div class="pp-clay-base-line">${warn}</div>` : '');
 }
 // ---- "Add a base": a board and the pieces on it (2026-12-08) ----
@@ -7111,10 +7131,10 @@ let clBaseModalEl = null, clBaseModalType = '';
 function openBaseModal(rec) {
     const mold = rec && rec.mold;
     if (mold?.group) {
-        // several pieces on one base (2026-12-08): a board added here opens its own window; one made by the master's
-        // "Pcs / base" is changed there
+        // several pieces on one base (2026-12-08): a board added here opens its own window; one made by the type's
+        // "per base" number is changed in the bar
         if (mold.group.custom) openAddBaseModal(mold.group.baseId);
-        else showToast(`${mold.label}: these ${mold.group.pieces.length} pieces share one base because the type master list says so (Pcs / base, Casting Inventory tab). Change it there, or ignore the base size of this type in the bar above the drawing.`, 'info', 9000);
+        else showToast(`${mold.label}: these ${mold.group.pieces.length} pieces share one base because of the "per base" number of this type in the bar above the drawing. Change it there.`, 'info', 9000);
         return;
     }
     const type = (mold?.type || '').trim() || (mold?.label || '').trim();
@@ -8094,7 +8114,7 @@ function layoutBaseFingerprint(castingId, master, cfg = null) {
             const m = master.get(t);
             if (!m || baseIgnored(cfg, t)) continue;
             const l = parseDimension(m.length), w = parseDimension(m.width);
-            const pcs = pcsPerBase(m.pcs);
+            const pcs = basePcs(cfg, t);
             if (l > 0 && w > 0) parts.push(`${t}=${Math.max(l, w)}x${Math.min(l, w)}${pcs >= 2 && n >= 2 ? '*' + pcs : ''}`);
         }
     }
