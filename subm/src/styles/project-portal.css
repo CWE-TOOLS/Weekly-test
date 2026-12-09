@@ -6961,11 +6961,11 @@ body.pp-printing .pp-tab-panel[data-panel="batch-tickets"] { display: none !impo
 .pp-stg-day-date-past { color: #94a3b8; font-weight: 600; }
 .pp-stg-day-date-today { color: #1d4ed8; }
 .pp-stg-day-date-none { color: #cbd5e1; font-weight: 500; font-style: italic; }
-.pp-stg-task { align-self: flex-start; font-size: 12px; font-weight: 700; padding: 3px 6px; border: 1px solid #93c5fd; border-radius: 6px; background: #eff6ff; color: #1e3a8a; text-transform: lowercase; }
+.pp-stg-task { align-self: flex-start; font-size: 12px; font-weight: 700; padding: 3px 6px; border: 1px solid #93c5fd; border-radius: 6px; background: #eff6ff; color: #1e3a8a; }   /* small letters come from taskLabel() now ("transport C", 2026-12-08) */
 .pp-stg-task.pp-stg-task-missing { border-color: #f59e0b; background: #fffbeb; color: #92400e; }
 .pp-stg-task-fixed { font-size: 12px; font-weight: 700; color: #1e3a8a; }
 .pp-opt-stg-row { display: grid; grid-template-columns: 52px 1fr 70px auto; gap: 8px; align-items: center; padding: 4px 0; border-bottom: 1px dotted #e5e7eb; }
-.pp-opt-stg-task { font-weight: 700; color: #1e3a8a; text-transform: lowercase; }
+.pp-opt-stg-task { font-weight: 700; color: #1e3a8a; }
 .pp-opt-stg-task-missing { color: #92400e; font-weight: 600; font-size: 12px; }
 .pp-opt-stg-dept-total { margin-left: auto; font-size: 12px; font-weight: 700; color: #374151; }
 .pp-opt-staged-empty { padding: 10px 12px; border: 1px dashed #d1d5db; border-radius: 8px; color: #6b7280; font-size: 13px; margin: 8px 0; }
@@ -7026,6 +7026,11 @@ body.pp-printing .pp-tab-panel[data-panel="batch-tickets"] { display: none !impo
 .pp-opt-col-headerbar { flex-wrap: wrap; row-gap: 6px; overflow: visible; }
 .pp-opt-col-headerbar .pp-opt-col-header { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pp-opt-col-headerbar .pp-opt-ready { flex: 1 1 100%; width: auto; margin-top: 0; }
+/* Casting description on the Optimizer Hours card (2026-12-08): the same text as on the Casting Inventory card, on its own line */
+.pp-opt-col-headerbar .pp-opt-col-desc { flex: 1 1 100%; min-width: 0; box-sizing: border-box; padding: 4px 9px; border: 1px solid transparent; border-radius: 4px; background: transparent; font-family: inherit; font-size: 13px; line-height: 1.3; color: #475569; text-overflow: ellipsis; }
+.pp-opt-col-headerbar .pp-opt-col-desc::placeholder { color: #94a3b8; }
+.pp-opt-col-headerbar .pp-opt-col-desc:hover { border-color: #cbd5e1; background: #f8fafc; }
+.pp-opt-col-headerbar .pp-opt-col-desc:focus { outline: none; border-color: #1d4ed8; background: #ffffff; box-shadow: 0 0 0 2px rgba(29, 78, 216, 0.12); }
 .pp-opt-ready-blocked { opacity: .55; cursor: not-allowed; border-style: dashed; }
 .pp-opt-ready-locked { font-size: 12px; font-weight: 700; color: #92400e; background: #fef3c7; border-radius: 6px; padding: 3px 8px; }
 .pp-opt-legacy-band { margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; font-size: 13px; line-height: 1.4; }
@@ -7324,4 +7329,100 @@ body.pp-clay-zoom-open { overflow: hidden; }
 .pp-sub-tag-remake { display: inline-block; margin-right: 4px; padding: 1px 6px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em; color: #fff; background: #7c3aed; border-radius: 4px; vertical-align: 1px; }
 .pp-sub-date-own { border-color: #7c3aed; }
 .pp-sub-loading { padding: 24px; text-align: center; color: #64748b; background: #fff; }
+/* week board on top of the tracker (2026-12-09): drafters down, Monday to Friday across, the jobs of each day as chips */
+.pp-sub-wk { margin: 0 0 12px; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; overflow: hidden; }
+.pp-sub-wk:empty { display: none; }
+.pp-sub-wk-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 7px 12px; color: #fff; background: #1e293b; }
+.pp-sub-wk-title { margin-right: 6px; font-weight: 800; font-size: 14px; letter-spacing: 0.04em; }
+.pp-sub-wk-range { min-width: 150px; text-align: center; font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums; }
+.pp-sub-wk-rel { padding: 1px 8px; font-size: 11.5px; font-weight: 700; color: #1e293b; background: #cbd5e1; border-radius: 999px; }
+.pp-sub-wk-rel-now { color: #064e3b; background: #a7f3d0; }
+.pp-sub-wk-tip { margin-left: auto; font-size: 12px; color: #cbd5e1; }
+/* base.css paints every <button> purple, so these name their own look for hover / focus / active too */
+.pp-sub-wk-btn, .pp-sub-wk-btn:hover, .pp-sub-wk-btn:focus, .pp-sub-wk-btn:active { min-width: 28px; height: 26px; padding: 0 6px; font-size: 11px; font-weight: 700; line-height: 1; color: #fff; background: #334155; border: 1px solid #64748b; border-radius: 6px; box-shadow: none; transform: none; cursor: pointer; }
+.pp-sub-wk-btn:hover { background: #475569; }
+.pp-sub-wk-btn:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
+.pp-sub-wk-btn-text, .pp-sub-wk-btn-text:hover, .pp-sub-wk-btn-text:focus, .pp-sub-wk-btn-text:active { padding: 0 10px; font-size: 12px; font-weight: 600; }
+.pp-sub-wk-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12.5px; }
+.pp-sub-wk-table th { padding: 5px 8px; text-align: left; font-size: 12.5px; font-weight: 700; color: #334155; background: #f1f5f9; border-bottom: 2px solid #cbd5e1; border-left: 1px solid #e2e8f0; }
+.pp-sub-wk-table th span { margin-left: 4px; font-weight: 500; color: #64748b; }
+.pp-sub-wk-table th em { margin-left: 6px; padding: 0 6px; font-size: 10.5px; font-style: normal; font-weight: 700; color: #fff; background: #2563eb; border-radius: 999px; }
+.pp-sub-wk-table th:first-child, .pp-sub-wk-table td:first-child { border-left: 0; }
+.pp-sub-wk-who-h { width: 118px; }
+.pp-sub-wk-table td { padding: 6px 6px 5px; vertical-align: top; border-top: 1px solid #e2e8f0; border-left: 1px solid #e2e8f0; }
+.pp-sub-wk-table tbody tr:first-child td { border-top: 0; }
+.pp-sub-wk-table th.pp-sub-wk-today { color: #1d4ed8; background: #dbeafe; border-bottom-color: #2563eb; }
+.pp-sub-wk-table td.pp-sub-wk-today { background: #f0f7ff; }
+.pp-sub-wk-who > div { margin-bottom: 4px; font-size: 14.5px; font-weight: 800; color: #0f172a; }
+.pp-sub-wk-chip { display: flex; align-items: flex-start; gap: 4px; margin: 0 0 4px; padding: 3px 3px 3px 7px; line-height: 1.25; color: #0f172a; background: #fff; border: 1px solid #cbd5e1; border-left: 5px solid #94a3b8; border-radius: 6px; }
+.pp-sub-wk-chip-t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pp-sub-wk-chip-t b { font-variant-numeric: tabular-nums; }
+.pp-sub-wk-chip-t i { color: #475569; }
+/* the edge of a chip tells the submittal's status, in the colours of the list underneath */
+.pp-sub-wk-st-notstarted { border-left-color: #e05252; background: #fdf1f1; }
+.pp-sub-wk-st-inprogress { border-left-color: #2563eb; }
+.pp-sub-wk-st-complete { border-left-color: #3f9b45; background: #eef8ee; }
+.pp-sub-wk-st-revreq { border-left-color: #e8890c; background: #fff5e8; }
+.pp-sub-wk-st-revsub { border-left-color: #0d9488; }
+.pp-sub-wk-x, .pp-sub-wk-x:hover, .pp-sub-wk-x:focus, .pp-sub-wk-x:active { flex: none; width: 18px; height: 18px; padding: 0; font-size: 14px; font-weight: 400; line-height: 1; color: #94a3b8; background: transparent; border: 0; border-radius: 4px; box-shadow: none; transform: none; cursor: pointer; }
+.pp-sub-wk-x:hover { color: #b91c1c; background: #fee2e2; }
+.pp-sub-wk-x:focus-visible { outline: 2px solid #3b82f6; }
+.pp-sub-wk-add { display: block; width: 100%; padding: 2px 4px; font-size: 12px; font-family: inherit; color: #1d4ed8; background: transparent; border: 1px dashed #93c5fd; border-radius: 6px; cursor: pointer; }
+.pp-sub-wk-add:hover, .pp-sub-wk-add:focus { background: #eff6ff; border-style: solid; outline: none; }
+.pp-sub-wk-empty { padding: 14px 16px; font-size: 13px; color: #64748b; }
 
+
+/* ---- Casting Layout: several pieces on one base, base sizes switched off (2026-12-08) ---- */
+/* base.css paints every <button> purple, so each button here names its own look for hover / focus / active too. */
+.pp-clay-base-note { flex-direction: column; gap: 5px; padding: 6px 10px; border: 1px solid #ccfbf1; border-radius: 10px; background: #f8fffe; }
+.pp-clay-base-line { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; }
+.pp-clay-base-lead { font-weight: 700; color: #0f766e; cursor: help; }
+.pp-clay-own-lead { color: #334155; }
+.pp-clay-base-hint { color: #64748b; font-style: italic; }
+.pp-clay-base-chip, .pp-clay-base-chip:hover, .pp-clay-base-chip:focus, .pp-clay-base-chip:active { padding: 2px 10px; border: 1px solid #5eead4; border-radius: 10px; background: #f0fdfa; color: #0f766e; font-family: inherit; font-size: 12px; font-weight: 400; line-height: 1.4; cursor: pointer; box-shadow: none; transform: none; }
+.pp-clay-base-chip:hover:not(:disabled) { background: #ccfbf1; border-color: #0f766e; }
+.pp-clay-base-grp { display: inline-flex; align-items: center; gap: 4px; }
+.pp-clay-base-pcs { display: inline-flex; align-items: center; gap: 3px; margin-right: 4px; font-size: 11.5px; color: #0f766e; white-space: nowrap; cursor: help; }
+.pp-clay-base-pcs input { width: 42px; padding: 1px 2px 1px 5px; border: 1px solid #5eead4; border-radius: 6px; background: #fff; color: #134e4a; font-family: inherit; font-size: 12px; font-weight: 700; text-align: center; }
+.pp-clay-base-pcs input:focus { outline: 2px solid #1d4ed8; outline-offset: 1px; }
+.pp-clay-base-chip:focus-visible, .pp-clay-base-all:focus-visible, .pp-clay-own-edit:focus-visible, .pp-clay-own-del:focus-visible, .pp-clay-own-add:focus-visible, .pp-clay-ab-btn:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 1px; }
+.pp-clay-base-chip.pp-clay-base-off, .pp-clay-base-chip.pp-clay-base-off:hover, .pp-clay-base-chip.pp-clay-base-off:focus, .pp-clay-base-chip.pp-clay-base-off:active { background: #f1f5f9; border: 1px dashed #94a3b8; color: #64748b; }
+.pp-clay-base-chip.pp-clay-base-off b { text-decoration: line-through; }
+.pp-clay-base-chip.pp-clay-base-off:hover:not(:disabled) { background: #e2e8f0; border-color: #475569; }
+.pp-clay-base-chip i { font-style: normal; font-weight: 700; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; }
+.pp-clay-base-chip:disabled { cursor: default; opacity: 0.75; }
+.pp-clay-base-chip.pp-clay-base-chipbad { border-color: #f59e0b; }
+.pp-clay-base-all, .pp-clay-base-all:hover, .pp-clay-base-all:focus, .pp-clay-base-all:active { padding: 2px 10px; border: 1px solid #94a3b8; border-radius: 10px; background: #fff; color: #334155; font-family: inherit; font-size: 12px; font-weight: 700; line-height: 1.4; cursor: pointer; box-shadow: none; transform: none; }
+.pp-clay-base-all:hover { background: #f1f5f9; border-color: #475569; }
+.pp-clay-own-chip { display: inline-flex; align-items: stretch; border: 1px solid #94a3b8; border-radius: 10px; background: #f1f5f9; overflow: hidden; }
+.pp-clay-own-chip.pp-clay-own-empty { opacity: 0.6; }
+.pp-clay-own-edit, .pp-clay-own-edit:hover, .pp-clay-own-edit:focus, .pp-clay-own-edit:active { padding: 2px 8px 2px 10px; border: none; border-radius: 0; background: none; color: #1e293b; font-family: inherit; font-size: 12px; font-weight: 400; line-height: 1.4; cursor: pointer; box-shadow: none; transform: none; }
+.pp-clay-own-edit:hover { background: #e2e8f0; }
+.pp-clay-own-del, .pp-clay-own-del:hover, .pp-clay-own-del:focus, .pp-clay-own-del:active { padding: 0 8px; border: none; border-left: 1px solid #cbd5e1; border-radius: 0; background: none; color: #64748b; font-family: inherit; font-size: 14px; font-weight: 700; line-height: 1; cursor: pointer; box-shadow: none; transform: none; }
+.pp-clay-own-del:hover { background: #fee2e2; color: #b91c1c; }
+.pp-clay-own-add, .pp-clay-own-add:hover, .pp-clay-own-add:focus, .pp-clay-own-add:active { padding: 2px 12px; border: 1px solid #1d4ed8; border-radius: 10px; background: #1d4ed8; color: #fff; font-family: inherit; font-size: 12px; font-weight: 700; line-height: 1.4; cursor: pointer; box-shadow: none; transform: none; }
+.pp-clay-own-add:hover { background: #1e40af; }
+/* a base whose pieces the automatic check could not fit on it: drawn, and marked */
+.clay-mold-crowded > rect { stroke: #b45309 !important; stroke-width: 1.4 !important; stroke-dasharray: 4 2; }
+.clay-pieces { pointer-events: none; }
+/* the "Add a base" window */
+.pp-clay-ab { max-width: 640px; width: 94vw; }
+.pp-clay-ab .pp-modal-body { max-height: 78vh; overflow: auto; }
+.pp-clay-ab-quick, .pp-clay-ab-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 0; font-size: 12.5px; color: #475569; }
+.pp-clay-ab-tools { margin-top: 14px; color: #1e293b; }
+.pp-clay-ab-tools b { margin-right: auto; font-size: 13.5px; }
+.pp-clay-ab-btn, .pp-clay-ab-btn:hover, .pp-clay-ab-btn:focus, .pp-clay-ab-btn:active { padding: 3px 10px; border: 1px solid #94a3b8; border-radius: 8px; background: #fff; color: #1e293b; font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1.4; cursor: pointer; box-shadow: none; transform: none; }
+.pp-clay-ab-btn:hover { background: #f1f5f9; border-color: #475569; }
+.pp-clay-ab-state { margin: 6px 0; padding: 5px 10px; border-radius: 8px; background: #f1f5f9; color: #475569; font-size: 12.5px; }
+.pp-clay-ab-state.pp-clay-ab-ok { background: #dcfce7; color: #166534; font-weight: 600; }
+.pp-clay-ab-state.pp-clay-ab-warn { background: #fffbeb; color: #92400e; font-weight: 600; border: 1px solid #f59e0b; }
+.pp-clay-ab-list { display: flex; flex-direction: column; gap: 6px; max-height: 38vh; overflow: auto; padding: 8px; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff; }
+.pp-clay-ab-type { padding-bottom: 6px; border-bottom: 1px solid #f1f5f9; }
+.pp-clay-ab-type:last-child { border-bottom: none; padding-bottom: 0; }
+.pp-clay-ab-typehead { display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+.pp-clay-ab-typehead span { color: #64748b; font-size: 12px; }
+.pp-clay-ab-pcs { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 4px 0 0 22px; }
+.pp-clay-ab-pc { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 12px; cursor: pointer; }
+.pp-clay-ab-pc:has(input:checked) { background: #dbeafe; border-color: #60a5fa; }
+.pp-clay-ab-pc.pp-clay-ab-taken { color: #94a3b8; cursor: not-allowed; background: #f8fafc; }
+.pp-clay-ab input[type="checkbox"] { width: 15px; height: 15px; margin: 0; }

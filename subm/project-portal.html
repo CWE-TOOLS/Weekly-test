@@ -65,7 +65,7 @@
     <link rel="stylesheet" href="src/styles/variables.css">
     <link rel="stylesheet" href="src/styles/base.css">
     <link rel="stylesheet" href="src/styles/buttons.css">
-    <link rel="stylesheet" href="src/styles/project-portal.css?v=20261207-6">
+    <link rel="stylesheet" href="src/styles/project-portal.css?v=20261209-1">
 
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
 </head>
@@ -157,6 +157,8 @@
 
         <!-- SUBMITTAL TRACKER VIEW (2026-12-07): PM / job / need-by / kick-off come from Project Info, the rest is typed here -->
         <section id="pp-submittals-view" class="pp-view" hidden>
+            <!-- week board (2026-12-09): who draws which job on which day, Monday to Friday -->
+            <div id="pp-sub-week" class="pp-sub-wk"></div>
             <div class="pp-list-controls pp-sub-controls">
                 <div class="pp-search-wrap">
                     <svg class="pp-search-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1394,7 +1396,7 @@
         <div id="pp-toast" class="pp-toast" hidden></div>
     </div>
 
-    <script type="module" src="src/pages/project-portal/project-portal-page.js?v=20261207-8"></script>
+    <script type="module" src="src/pages/project-portal/project-portal-page.js?v=20261209-1"></script>
     <script type="module" src="src/utils/auto-update.js?v=20261023-1"></script>
 </body>
 </html>

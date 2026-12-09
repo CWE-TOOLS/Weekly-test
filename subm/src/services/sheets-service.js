@@ -70,10 +70,15 @@ export const departmentDayMapping = {
 export async function fetchTasks(opts) {
     // { force: true } = skip the shared 5-minute copy and read the Google Sheet itself (the Releasability Board's
     // Refresh button, 2026-11-12). Anything else passed in (an event, nothing) keeps the normal cached read.
+    // { skipLocal: true } = drop only this browser's 90-second copy and read the shared copy (another screen pressed
+    // Refresh Data and has just rewritten it, 2026-12-08).
     const force = !!(opts && opts.force === true);
+    // (the key is spelled out here on purpose: a new import from the cache service could meet its older cached file
+    // for a few minutes after a publish, and a missing export stops the whole page)
+    if (!force && opts && opts.skipLocal === true) { try { localStorage.removeItem('sheets_cache_tasks'); } catch (_) { /* no storage */ } }
     // 2026-10-28: the weekly can read the Plant Scheduler instead of the Google Sheet. One shared setting
     // (weekly-source-service) decides; the sheet stays the default until it is switched.
-    const source = await getWeeklySource();
+    const source = await getWeeklySource(force ? { fresh: true } : undefined);   // a forced refresh also re-reads the source switch
     updateSourceBadge(source);
     if (source === SOURCE_SCHEDULER) return await fetchTasksFromScheduler();   // applies the building itself
     const sheetTasks = await loadTasksFromCacheOrFetch(fetchTasksDirect, force);

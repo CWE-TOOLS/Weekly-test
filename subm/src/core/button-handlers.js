@@ -51,7 +51,9 @@ export function initializeButtonHandlers() {
                 ]);
                 logger.info('✅ Caches invalidated, fetching fresh data...');
 
-                await dataService.fetchAllTasks();
+                // force: read the schedule itself whatever the saved copies say — the clear above can fail quietly or
+                // be refilled by another screen in between, and then the 5-minute / 90-second timers still won (2026-12-08)
+                await dataService.fetchAllTasks(false, { force: true });
                 showSuccessNotification('Data refreshed successfully!');
 
                 // Send refresh signal to all other clients

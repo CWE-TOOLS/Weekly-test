@@ -675,6 +675,9 @@ async function _loadFromCacheOrFetchImpl(forceRefresh, cacheKey, fetchFunction) 
                 break;
             }
 
+            // A forced refresh (the Refresh buttons) does not queue behind whoever is refreshing: it reads the sheet itself
+            if (forceRefresh) break;
+
             // Lock not acquired - another client is updating
             if (i < CACHE_CONFIG.MAX_UPDATE_RETRIES - 1) {
                 logger.debug(`[Cache:${cacheKey}] Lock held by another client, retrying in ${CACHE_CONFIG.UPDATE_RETRY_DELAY_MS}ms...`);
@@ -690,6 +693,10 @@ async function _loadFromCacheOrFetchImpl(forceRefresh, cacheKey, fetchFunction) 
                 return freshData;
             }
 
+            // A forced refresh never settles for the saved copy: the catch below reads the sheet once more and, if
+            // that fails too, the error reaches the button (2026-12-08)
+            if (forceRefresh) throw new Error('Forced refresh: the Google Sheet read or the shared-copy update failed');
+
             // Fetch failed - use stale cache if available
             if (cache && cache.tasks_data) {
                 logger.warn(`[Cache:${cacheKey}] ⚠️ Fetch failed, using stale cache`);
@@ -700,6 +707,14 @@ async function _loadFromCacheOrFetchImpl(forceRefresh, cacheKey, fetchFunction) 
             throw new Error('Cache update failed and no stale cache available');
         } else {
             // Lock not acquired - another client is updating
+            // A forced refresh reads the sheet itself right now (their read may have started before the edit the user
+            // is waiting for) and stores what it found for everyone (2026-12-08)
+            if (forceRefresh) {
+                logger.info(`[Cache:${cacheKey}] forced refresh while someone else is refreshing: reading the sheet directly`);
+                const direct = await fetchFunction();
+                if (Array.isArray(direct) && await updateCache(direct, cacheKey)) await broadcastCacheUpdate({ tasksCount: direct.length }, cacheKey);
+                return direct;
+            }
             // Check if cache is too stale to wait
             if (isCacheTooStale(cache)) {
                 logger.warn(`[Cache:${cacheKey}] ⚠️ Cache too stale, fetching directly`);

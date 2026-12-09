@@ -318,7 +318,10 @@ async function runRefresh(payloads) {
     // This will fetch from both Google Sheets and Supabase, merge, and update state
     // Use suppressEvents=false to emit events for UI refresh (no loading spinner for remote sync)
     if (window.dataService && window.dataService.fetchAllTasks) {
-        await window.dataService.fetchAllTasks(false); // emit events to trigger UI update
+        // Someone pressed Refresh Data: their screen has just rewritten the shared copy, so skip this browser's own
+        // 90-second copy and read that one (2026-12-08)
+        const manual = payloads.some(p => signalInfo(p).action === 'manual_refresh');
+        await window.dataService.fetchAllTasks(false, manual ? { skipLocal: true } : undefined); // emit events to trigger UI update
     } else {
         logger.warn('⚠️ No refresh handler available (dataService.fetchAllTasks not on window)');
     }

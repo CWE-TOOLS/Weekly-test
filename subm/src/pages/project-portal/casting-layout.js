@@ -343,6 +343,31 @@ function buildMolds(components, offsetPerSide, bases = null) {
   const colorByType = new Map();
 
   (components || []).forEach((c, i) => {
+    if (c.form) {
+      // several pieces on one base (buildForms, 2026-12-08): one form at the base size, the pieces drawn on it
+      const f = c.form;
+      for (const p of f.pieces) {
+        const k = p.type || p.label || '?';
+        if (!colorByType.has(k)) colorByType.set(k, MOLD_COLORS[colorByType.size % MOLD_COLORS.length]);
+        p.color = colorByType.get(k);
+      }
+      const mixed = new Set(f.pieces.map(p => p.type || p.label)).size > 1;
+      molds.push({
+        componentId: c.id || null,
+        type: (c.type || '').trim(),
+        label: (c.panel_id || '').trim(),
+        color: mixed ? '#f1f5f9' : f.pieces[0].color,
+        concreteW: f.w,
+        concreteL: f.l,
+        outerW: f.w,
+        outerL: f.l,
+        baseSet: true,
+        baseMaster: !f.custom && !!f.master,
+        baseBad: false,
+        group: { ...f, mixed }
+      });
+      return;
+    }
     const w = parseDimension(c.width);
     const l = parseDimension(c.length);
     if (w === null || l === null || w <= 0 || l <= 0) {
@@ -389,6 +414,156 @@ export function resolveBase(base, w, l) {
   const out = w > l ? { w: big, l: small } : { w: small, l: big };
   if (out.w < w - 1 / 32 || out.l < l - 1 / 32) out.bad = true;
   return out;
+}
+
+// ============================================================================
+// SEVERAL PIECES ON ONE BASE (2026-12-08)
+// ============================================================================
+// user: "a job (fairfield) that has multiples of one type on one base"; "think of penn med. full sheets of whatever
+// fits ... the ability to add a form base and all the types that fit on it".
+
+const FIT_EPS = 1 / 32;
+
+/**
+ * Lay pieces on one base, for the drawing and for the "does it fit" check. Rows run along the base's long side;
+ * each piece lies with its long side along the row when that fits, turned otherwise; rows stack across the base.
+ * The block is centred on the base. No space is kept between the pieces.
+ * @param {Array<{w:number,l:number}>} pieces - inches
+ * @param {number} baseW - base size along its own x
+ * @param {number} baseL - base size along its own y
+ * @returns {{fits:boolean, rects:Array<{x:number,y:number,w:number,h:number}|null>}} one rect per piece (same
+ *          order), in the base's own inches; null for a piece that found no room
+ */
+export function packPieces(pieces, baseW, baseL) {
+  const list = pieces || [];
+  const rects = list.map(() => null);
+  if (!(baseW > 0) || !(baseL > 0)) return { fits: false, rects };
+  const alongY = baseL >= baseW;                 // rows run along y when the base is longer that way
+  const A = alongY ? baseL : baseW, C = alongY ? baseW : baseL;
+  const order = list.map((p, i) => ({ i, a: Math.max(p.w, p.l), c: Math.min(p.w, p.l) }))
+    .filter(p => p.a > 0 && p.c > 0)
+    .sort((p, q) => q.a - p.a || q.c - p.c || p.i - q.i);
+  const rows = [];                               // { c0, thick, used, items: [{ i, a0, a, c }] }
+  let cUsed = 0;
+  let fits = order.length === list.length;
+  for (const p of order) {
+    const ways = [{ a: p.a, c: p.c }, { a: p.c, c: p.a }];
+    let done = false;
+    for (const row of rows) {
+      const way = ways.find(o => o.c <= row.thick + FIT_EPS && row.used + o.a <= A + FIT_EPS);
+      if (!way) continue;
+      row.items.push({ i: p.i, a0: row.used, a: way.a, c: way.c });
+      row.used += way.a;
+      done = true;
+      break;
+    }
+    if (!done) {
+      const way = ways.find(o => o.a <= A + FIT_EPS && cUsed + o.c <= C + FIT_EPS);
+      if (way) {
+        rows.push({ c0: cUsed, thick: way.c, used: way.a, items: [{ i: p.i, a0: 0, a: way.a, c: way.c }] });
+        cUsed += way.c;
+        done = true;
+      }
+    }
+    if (!done) fits = false;
+  }
+  const cShift = Math.max(0, (C - cUsed) / 2);
+  for (const row of rows) {
+    const aShift = Math.max(0, (A - row.used) / 2);
+    for (const it of row.items) {
+      const a0 = aShift + it.a0, c0 = cShift + row.c0 + (row.thick - it.c) / 2;
+      rects[it.i] = alongY ? { x: c0, y: a0, w: it.c, h: it.a } : { x: a0, y: c0, w: it.a, h: it.c };
+    }
+  }
+  return { fits, rects };
+}
+
+/**
+ * Turn a casting's pieces into the FORMS the layout draws. A piece on its own stays as it is; pieces that share a
+ * base become ONE entry that carries `form` (the base size and the pieces on it) under the id of its first piece,
+ * so saved spots, dragging and the cast-day split keep working by that id.
+ *   1. the boards added on the tab (cfg.bases): the listed pieces that are in `components`;
+ *   2. "pieces per base" of the type (bases[type].pcs, typed in the bar of the tab): that many pieces of the type on
+ *      each base, in list order; a single piece left over keeps its own base. Pieces that do not fit the base that
+ *      many at a time are drawn one per base and reported.
+ * @param {Array<Object>} components - casting_components rows (of one cast day)
+ * @param {Object<string,{w:number,l:number,pcs?:number}>} [bases] - the base sizes in force, by type
+ * @param {{bases:Array<Object>}} [cfg] - the casting's layout_forms setting (utils/layout-forms.js)
+ * @returns {{forms:Array<Object>, members:Map<string,string[]>, problems:Array<Object>}}
+ */
+export function buildForms(components, bases = null, cfg = null) {
+  const list = components || [];
+  const members = new Map(), problems = [], used = new Set(), leadAt = new Map();
+  const dims = (c) => ({ w: parseDimension(c.width), l: parseDimension(c.length) });
+  const usable = (c) => { const d = dims(c); return !!c.id && d.w > 0 && d.l > 0; };
+  const group = (comps, size, meta) => {
+    const pieces = comps.map(c => { const d = dims(c); return { id: c.id, type: (c.type || '').trim(), label: (c.panel_id || c.type || '').trim(), w: d.w, l: d.l }; });
+    const pk = packPieces(pieces, size.w, size.l);
+    pieces.forEach((p, i) => { p.rect = pk.rects[i]; });
+    const counts = new Map();
+    for (const p of pieces) { const k = p.type || p.label || '?'; counts.set(k, (counts.get(k) || 0) + 1); }
+    const summary = [...counts].map(([t, q]) => (q > 1 ? `${t} \u00d7${q}` : t)).join(', ');
+    const first = comps[0];
+    return {
+      id: first.id, type: counts.size === 1 ? pieces[0].type : '', panel_id: meta.custom ? `${meta.name || 'Base'}: ${summary}` : summary,
+      width: first.width, length: first.length,
+      form: { ...meta, w: size.w, l: size.l, pieces, fits: pk.fits, summary, memberIds: comps.map(c => c.id) }
+    };
+  };
+  const take = (comps, item) => {
+    comps.forEach(c => used.add(c.id));
+    leadAt.set(list.indexOf(comps[0]), item);
+    members.set(item.id, item.form.memberIds);
+  };
+  for (const b of (cfg && cfg.bases) || []) {
+    const ids = new Set(b.members);
+    const mine = list.filter(c => ids.has(c.id) && !used.has(c.id) && usable(c));
+    if (!mine.length) continue;
+    const item = group(mine, { w: b.w, l: b.l }, { custom: true, baseId: b.id, name: b.name || '' });
+    if (!item.form.fits) problems.push({ kind: 'crowded', baseId: b.id, name: b.name || 'Base', n: mine.length, w: b.w, l: b.l });
+    take(mine, item);
+  }
+  const byType = new Map();
+  for (const c of list) {
+    if (used.has(c.id) || !usable(c)) continue;
+    const t = (c.type || '').trim();
+    const b = t && bases ? bases[t] : null;
+    if (!b || !(Math.floor(Number(b.pcs) || 0) >= 2)) continue;
+    if (!byType.has(t)) byType.set(t, []);
+    byType.get(t).push(c);
+  }
+  for (const [t, comps] of byType) {
+    const b = bases[t], n = Math.floor(Number(b.pcs));
+    for (let i = 0; i < comps.length; i += n) {
+      const chunk = comps.slice(i, i + n);
+      if (chunk.length < 2) continue;                    // one piece left over: its own base, as before
+      const d = dims(chunk[0]);
+      const rb = resolveBase(b, d.w, d.l);
+      if (!rb) continue;
+      const item = group(chunk, { w: rb.w, l: rb.l }, { custom: false, master: !!b.master, name: '' });
+      if (!item.form.fits) {
+        if (!rb.bad && !problems.some(p => p.kind === 'pcs' && p.type === t)) problems.push({ kind: 'pcs', type: t, n, w: rb.w, l: rb.l });
+        continue;                                        // drawn one per base
+      }
+      take(chunk, item);
+    }
+  }
+  const forms = [];
+  list.forEach((c, i) => { if (leadAt.has(i)) forms.push(leadAt.get(i)); else if (!used.has(c.id)) forms.push(c); });
+  return { forms, members, problems };
+}
+
+/** The pieces of a shared base in table inches, following the form's rotation (null = a piece that found no room). */
+function pieceRects(rec) {
+  const g = rec.mold.group;
+  const turned = Number(rec.rotation) === 90;
+  return g.pieces.map(p => {
+    const r = p.rect;
+    if (!r) return null;
+    return turned
+      ? { x: rec.sx + r.y, y: rec.sy + (g.w - r.x - r.w), w: r.h, h: r.w }
+      : { x: rec.sx + r.x, y: rec.sy + r.y, w: r.w, h: r.h };
+  });
 }
 
 // ============================================================================
@@ -571,10 +746,18 @@ const LABEL_MIN_FONT = 5.5;
 const LABEL_CHAR_W = 0.62;   // average glyph width as a fraction of the font size (bold sans)
 const LABEL_PAD = 2;
 
-/** Decide how the label of a placed mold is drawn: { mode: 'h' | 'v' | 'n', font } */
+/** Decide how the label of a placed mold is drawn: { mode: 'h' | 'v' | 'n', font }; a base holding several pieces
+ *  (2026-12-08): { mode: 'g', each: [...] } when every piece can carry its own label, else the base is labelled as
+ *  one form. */
 function labelModeFor(rec, ts, fontSize) {
-  const mw = ts(rec.sw), mh = ts(rec.sh);
-  const chars = Math.max(1, String(rec.mold.label || '').length);
+  if (rec.mold.group) {
+    const each = pieceRects(rec).map((r, i) => (r ? labelBox(ts(r.w), ts(r.h), String(rec.mold.group.pieces[i].label || '').length, fontSize) : { mode: 'n' }));
+    if (each.length && each.every(m => m.mode !== 'n')) return { mode: 'g', font: fontSize, each };
+  }
+  return labelBox(ts(rec.sw), ts(rec.sh), String(rec.mold.label || '').length, fontSize);
+}
+function labelBox(mw, mh, nChars, fontSize) {
+  const chars = Math.max(1, nChars);
   const need = (f) => chars * f * 0.85 * LABEL_CHAR_W;     // width of the label line at font f
   const lines = (f) => f * 1.15;                            // one line: the label only (dims were dropped 2026-10-23)
   if (need(fontSize) <= mw - LABEL_PAD && lines(fontSize) <= mh) return { mode: 'h', font: fontSize };
@@ -597,7 +780,8 @@ function buildMoldGroup(NS, rec, tx, ty, ts, fontSize, offsetPerSide) {
   // Only drawn when the inset leaves a visible rectangle.
   // A form drawn at its real base size has no offset: the panel sits in the middle of the base.
   let ix = ts(offsetPerSide), iy = ix;
-  if (rec.mold.baseSet) {
+  if (rec.mold.group) { ix = 0; iy = 0; }
+  else if (rec.mold.baseSet) {
     const turned = Math.abs(rec.sw - rec.mold.outerW) > 0.01 && Math.abs(rec.sw - rec.mold.outerL) <= 0.01;
     ix = ts(Math.max(0, (rec.sw - (turned ? rec.mold.concreteL : rec.mold.concreteW)) / 2));
     iy = ts(Math.max(0, (rec.sh - (turned ? rec.mold.concreteW : rec.mold.concreteL)) / 2));
@@ -610,6 +794,34 @@ function buildMoldGroup(NS, rec, tx, ty, ts, fontSize, offsetPerSide) {
 
   const lm = rec.labelMode || labelModeFor(rec, ts, fontSize);
   const cx = mx + mw / 2, cy = my + mh / 2;
+  if (rec.mold.group) {
+    // One base, several pieces (2026-12-08): each piece dashed on the base, with its own label when they all fit.
+    // The pieces sit in a group of their own so the form's outline styles (hover, clash, overflow) stay on the base.
+    const grp = rec.mold.group;
+    const inner = document.createElementNS(NS, 'g');
+    inner.setAttribute('class', 'clay-pieces');
+    pieceRects(rec).forEach((r, i) => {
+      if (!r) return;
+      const p = grp.pieces[i];
+      const pr = svgRect(NS, tx(r.x), ty(r.y), ts(r.w), ts(r.h), grp.mixed ? p.color : 'none', '#333', 0.3);
+      pr.setAttribute('stroke-dasharray', '2 2');
+      inner.appendChild(pr);
+      if (lm.mode !== 'g') return;
+      const m = lm.each[i], px = tx(r.x + r.w / 2), py = ty(r.y + r.h / 2);
+      const t = svgText(NS, px, py, p.label, m.font * 0.85, '#222', 'bold');
+      if (m.mode === 'v') t.setAttribute('transform', `rotate(-90 ${px} ${py})`);
+      inner.appendChild(t);
+    });
+    g.appendChild(inner);
+    const tip = document.createElementNS(NS, 'title');
+    tip.textContent = `${rec.mold.label} — one base ${frac(grp.w)} x ${frac(grp.l)}, ${grp.pieces.length} piece${grp.pieces.length === 1 ? '' : 's'}${grp.fits ? '' : ' — more than the automatic check can fit on it'}`;
+    g.appendChild(tip);
+    if (lm.mode === 'g' || lm.mode === 'n') return g;
+    const tb = svgText(NS, cx, cy, rec.mold.label, lm.font * 0.85, '#222', 'bold');
+    if (lm.mode === 'v') tb.setAttribute('transform', `rotate(-90 ${cx} ${cy})`);
+    g.appendChild(tb);
+    return g;
+  }
   const dims = `${frac(rec.mold.concreteW)} x ${frac(rec.mold.concreteL)}`;
   if (lm.mode === 'n') {
     // too small for text: the label sits in the margin on the end of a thin leader line (drawn by the caller)
@@ -723,6 +935,8 @@ export function renderCastingLayout({ container, errorEl, components, title, are
   const clashes = blocked.length ? placed.filter(r => blocked.some(b => rectsOverlap(r, b))) : [];
   // Forms placed past a table edge on purpose (confirmed oversize placement, 2026-11-06): dashed orange outline.
   const oversize = placed.filter(r => !isRectInsideTables(r, tableDefs));
+  // A board added on the tab that holds more pieces than the automatic check can fit on it (2026-12-08): amber dashes.
+  const crowded = [...placed, ...staged].filter(r => r.mold.group && !r.mold.group.fits);
 
   const pageW = 750;
   const pageH = 1000;
@@ -842,6 +1056,7 @@ export function renderCastingLayout({ container, errorEl, components, title, are
     const g = buildMoldGroup(NS, rec, tx, ty, ts, fontSize, offsetPerSide);
     if (clashes.includes(rec)) g.classList.add('clay-mold-clash');
     if (oversize.includes(rec)) g.classList.add('clay-mold-oversize');
+    if (crowded.includes(rec)) g.classList.add('clay-mold-crowded');
     svg.appendChild(g);
   }
 
@@ -851,7 +1066,9 @@ export function renderCastingLayout({ container, errorEl, components, title, are
   if (staged.length > 0) {
     svg.appendChild(svgText(NS, tx(overallMaxX / 2), ty(stagingLabelY), (overflowLabel ? `${staged.length} ${staged.length === 1 ? 'FORM' : 'FORMS'} — ${overflowLabel}` : 'OVERFLOW — drag a form onto a table to place it'), fontSize * 1.05, overflowLabel ? '#1d4ed8' : '#dc2626', 'bold'));
     if (!hideOverflow) for (const rec of staged) {
-      svg.appendChild(buildMoldGroup(NS, rec, tx, ty, ts, fontSize, offsetPerSide));
+      const g = buildMoldGroup(NS, rec, tx, ty, ts, fontSize, offsetPerSide);
+      if (crowded.includes(rec)) g.classList.add('clay-mold-crowded');
+      svg.appendChild(g);
     }
   }
 
@@ -920,13 +1137,14 @@ export function renderCastingLayout({ container, errorEl, components, title, are
   if (errorEl) {
     const parts = [];
     if (staged.length > 0) parts.push(`${staged.length} mold(s) not on a table — drag them from the overflow strip onto a table, or click one to set its real base size.`);
-    const basesUsed = molds.filter(m => m.baseSet && !m.baseMaster).length;
+    const basesUsed = molds.filter(m => m.baseSet && !m.baseMaster && !m.group).length;   // boards added on the tab are listed in the bar above
     if (basesUsed > 0) parts.push(`${basesUsed} form(s) drawn at a custom base size.`);
     if (clashes.length > 0) parts.push(`${clashes.length} form(s) sit on top of the other job's forms (red outline) — move them, or pick the other side.`);
     if (oversize.length > 0) parts.push(`${oversize.length} form(s) hang past a table edge (dashed orange) — oversize placement, confirmed on the drag.`);
+    if (crowded.length > 0) parts.push(`${crowded.length} base(s) hold more pieces than the automatic check can fit on them (dashed amber): check them by hand.`);
     if (skipped.length > 0) parts.push(`${skipped.length} panel(s) skipped — missing or unreadable dimensions.`);
     errorEl.textContent = parts.join(' ');
   }
 
-  return { mode, area, svg, transform: { scale, offsetX, offsetY }, tableDefs, placed, staged, unplaced: staged, blocked, clashes, oversize, own: totalMolds > 0 };
+  return { mode, area, svg, transform: { scale, offsetX, offsetY }, tableDefs, placed, staged, unplaced: staged, blocked, clashes, oversize, crowded, own: totalMolds > 0 };
 }

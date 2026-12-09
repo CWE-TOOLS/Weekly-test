@@ -99,7 +99,7 @@ function registerDefaultShortcuts() {
             if (typeof window.showLoading === 'function') {
                 window.showLoading(true);
             }
-            await dataService.fetchAllTasks();
+            await dataService.fetchAllTasks(false, { force: true });   // same as the Refresh Data button: no saved copy (2026-12-08)
             showInfoNotification('✅ Data refreshed');
         } catch (error) {
             logger.error('Failed to refresh:', error);

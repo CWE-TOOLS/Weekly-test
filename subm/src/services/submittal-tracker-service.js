@@ -8,6 +8,7 @@
  *   submittal:<project>            the job's submittal            { project_number, label, drafter, start, complete, rev_req, rev_sub, notes, removed }
  *   submittal:<project>#<n>        a further submittal of the job  (same shape; label tells them apart, e.g. "Stair Z Railing")
  *   submittal_tracker              { since }  — jobs created in the portal from that moment on join the tracker by themselves
+ *   cad_week:<monday>:<person>     the week board: which submittals that person draws on which day (see further down)
  *
  * `remake: true` (user 2026-12-07) marks a submittal for a REMAKE on a job that was already drawn / shipped: the line then
  * carries its own kick-off and need-by dates (`kick_own`, `need_own`) instead of the job's, so the day counts are about the remake.
@@ -105,6 +106,41 @@ export async function deleteSubmittal(key) {
 /** Start the "new jobs join by themselves" rule: every job created in the portal from now on shows on the tracker. */
 export async function setSubmittalSince(iso) {
     await rest('POST', '?on_conflict=key', [{ key: SUBMITTAL_CONFIG_KEY, value: { since: iso }, updated_at: new Date().toISOString() }]);
+    announce(null);
+}
+
+// ---- the week board (user 2026-12-09): who draws which job on which day, Monday to Friday ------------------------------
+//   cad_week:<monday yyyy-mm-dd>:<person, lower case>   { week, person, days: { mon: [submittal keys], tue: [...], wed, thu, fri } }
+// One row per person and week, so two people filling in different drafters never overwrite each other. The key does NOT
+// start with "submittal" on purpose: loadSubmittals() reads every "submittal%" row as a tracker line.
+export const CAD_WEEK_PREFIX = 'cad_week:';
+export const CAD_WEEK_DAYS = ['mon', 'tue', 'wed', 'thu', 'fri'];
+export const cadWeekKey = (weekIso, person) => `${CAD_WEEK_PREFIX}${weekIso}:${String(person).trim().toLowerCase()}`;
+
+/** Every stored week row: [{ key, week, person, days }]. Throws when the table cannot be read. */
+export async function loadCadWeeks() {
+    const client = await getClient();
+    if (!client) throw new Error('no database connection');
+    const { data, error } = await client.from(TABLE).select('key, value').like('key', CAD_WEEK_PREFIX + '%');
+    if (error) { logger.error('[submittals] week load', error); throw error; }
+    const out = [];
+    for (const r of data || []) {
+        const v = r.value && typeof r.value === 'object' ? r.value : {};
+        const m = /^cad_week:(\d{4}-\d{2}-\d{2}):(.+)$/.exec(r.key);
+        if (!m) continue;
+        const days = {};
+        for (const d of CAD_WEEK_DAYS) days[d] = Array.isArray(v.days && v.days[d]) ? v.days[d].map(String) : [];
+        out.push({ key: r.key, week: m[1], person: String(v.person || m[2]), days });
+    }
+    return out;
+}
+
+/** Save one person's week (whole value); a week with nothing picked is deleted instead of kept empty. */
+export async function saveCadWeek(row) {
+    const days = {};
+    for (const d of CAD_WEEK_DAYS) days[d] = [...new Set((row.days && row.days[d]) || [])];
+    if (CAD_WEEK_DAYS.every(d => !days[d].length)) await rest('DELETE', `?key=eq.${encodeURIComponent(row.key)}`);
+    else await rest('POST', '?on_conflict=key', [{ key: row.key, value: { week: row.week, person: row.person, days }, updated_at: new Date().toISOString() }]);
     announce(null);
 }
 

@@ -129,8 +129,9 @@ import {
     deleteClassroomTask,
     setClassroomTasksOrder
 } from '../../services/classroom-tasks-service.js';
-import { renderCastingLayout, computeLayoutRects, parseDimension, resolveBase, tableBlockRects, CASTING_AREAS } from './casting-layout.js?v=20261207-1';
-import { attachLayoutDrag } from './casting-layout-drag.js?v=20261207-1';
+import { renderCastingLayout, computeLayoutRects, parseDimension, resolveBase, tableBlockRects, buildForms, packPieces, CASTING_AREAS } from './casting-layout.js?v=20261208-1';
+import { LAYOUT_FORMS_PREFIX, normLayoutForms, layoutFormsStore, baseIgnored, basePcs, pcsPerBase, layoutFormsBasesText, newBaseId } from '../../utils/layout-forms.js?v=20261208-2';
+import { attachLayoutDrag } from './casting-layout-drag.js?v=20261208-1';
 import { LAYOUT_DAYS_PREFIX, normLayoutDays, resolveLayoutDays, layoutDayRows, layoutDaysEmpty, layoutDaysCanon, castDayDates, layoutDayOf, layoutDaysSplit, layoutDaySide, placeKeys, inventoryPieceRows, inventoryRowsOfDay, batchDaysStamp, batchDaysPrinted, batchDaysNote, batchDaysChanged } from '../../utils/layout-days.js?v=20261203-1';
 import { REPAIR_KIT_PREFIX, REPAIR_KIT_LABEL, normRepairKit, repairKitStates, repairKitAfterClick, repairKitAfterPrint, repairKitToStore } from '../../utils/repair-kit.js?v=20261125-7';
 import { activateJigListTab } from './jig-list.js?v=20261124-2';
@@ -142,7 +143,7 @@ import { invHash as invHashShared, invFingerprintRows, invColourFingerprintRows,
 import { loadMilestonesForProject, saveMilestone, isMilestonesMigrationPending, loadLayoutConditions, loadLayoutConditionsForCastings, LAYOUT_CONDITION_PREFIX, layoutConditionNote, parseLayoutCondition, sideWords } from '../../services/milestones-service.js';
 import { loadJigListsForProject as loadJigListsForScrim, scrimForInventory, scrimForCastings } from '../../services/jig-list-service.js?v=20261124-2';
 import { loadReadyFlags, setReadyFlag, loadSettingRows, setSettingRow, loadScheduleForCastings, OPT_SCHEDULER_PREFIX } from '../../services/schedule-service.js?v=20261120-1';
-import { tasksForDepartment, teamOfDepartment, taskForPhase, STAGING_NAME_OF_TEAM, REVENUE_PER_HOUR } from '../../config/scheduler-config.js?v=20261203-4';
+import { tasksForDepartment, teamOfDepartment, taskForPhase, taskLabel, STAGING_NAME_OF_TEAM, REVENUE_PER_HOUR } from '../../config/scheduler-config.js?v=20261208-9';
 import {
     loadLayoutPositions,
     snapshotLayout,
@@ -150,7 +151,7 @@ import {
     deleteLayoutPosition,
 } from '../../services/casting-layout-service.js';
 import { registerRefreshHandler, isPortalChange, isOwnSignal, signalInfo } from '../../services/supabase-service.js';
-import { initSubmittalTracker, loadAndRenderSubmittals, flushSubmittalSaves, submittalsLiveReload } from './submittal-tracker-view.js?v=20261207-8';
+import { initSubmittalTracker, loadAndRenderSubmittals, flushSubmittalSaves, submittalsLiveReload } from './submittal-tracker-view.js?v=20261209-1';
 // Type master list (2026-11-11): the job's types + totals above the castings; casting rows pick their type from it.
 import { initTypeMaster, loadTypeMaster, renderTypeMaster, refreshTypeMasterStatus, typeMasterActive, typeCellHtml, typeMasterOverCheck, typeMasterPasteCheck, typeMasterMissing, typeMasterEntries, typeMasterFillButtonHtml, typeMasterFill, typeMasterKey, typeMasterNewerPillHtml, loadTypeMasterBases, typeMasterTakeFusion, TM_NEW } from './type-master.js?v=20261207-1';
 import { initInventorySearch, renderInventorySearch } from './inventory-search.js?v=20261116-1';
@@ -2528,6 +2529,7 @@ async function handleSaveCastingNow(id) {
         if (updated) {
             const idx = currentCastings.findIndex(c => c.id === id);
             if (idx !== -1) currentCastings[idx] = updated;
+            castingDescSync(id, desc, descInput);   // the Optimizer Hours card shows the same description
         }
         numInput.classList.remove('pp-cast-num-conflict'); numInput.removeAttribute('title');
         castNumConflictShown.delete(id);
@@ -2536,6 +2538,42 @@ async function handleSaveCastingNow(id) {
         logger.error('[project-portal] save casting failed:', err);
         if (err.code === '23505') { castNumberConflict(id, numInput, num); return; }   // a number another casting already has
         showToast('Save failed: ' + (err.message || err), 'error');
+    }
+}
+
+// ---- Casting description on the Optimizer Hours card and the Staging header (2026-12-08) ----
+// The same project_castings.description the Casting Inventory card holds: typed in any of the three, the others follow.
+// This save sends the description ONLY (never the cast number), and puts the saved text into the other box, because
+// the Casting Inventory card saves its number and description together from what its boxes show.
+const optCastDescPending = new Map();   // casting id -> { timer, value } typed on the Optimizer card, not yet saved
+function castingDescSync(id, text, from) {
+    const boxes = [document.querySelector(`.pp-cast-card[data-casting-id="${CSS.escape(id)}"] .pp-cast-card-header input[data-field="description"]`),
+        ...document.querySelectorAll(`#pp-opt-columns input[data-action="casting-desc"][data-casting-id="${CSS.escape(id)}"], #pp-stg-columns input[data-action="casting-desc"][data-casting-id="${CSS.escape(id)}"]`)];
+    for (const el of boxes) if (el && el !== from && el !== document.activeElement && el.value !== text) el.value = text;
+}
+function scheduleOptCastingDesc(id, value) {
+    if (!id) return;
+    const prev = optCastDescPending.get(id);
+    if (prev) clearTimeout(prev.timer);
+    optCastDescPending.set(id, { value, timer: setTimeout(() => saveOptCastingDesc(id), 600) });
+}
+function saveOptCastingDesc(id) {
+    const p = optCastDescPending.get(id);
+    if (!p) return Promise.resolve();
+    clearTimeout(p.timer); optCastDescPending.delete(id);
+    return trackSave(saveOptCastingDescNow(id, String(p.value || '').trim()));
+}
+async function saveOptCastingDescNow(id, desc) {
+    const c = currentCastings.find(x => x.id === id);
+    if (!c || desc === String(c.description || '').trim()) return;
+    try {
+        const updated = await updateCasting(id, { description: desc });
+        const idx = currentCastings.findIndex(x => x.id === id);
+        if (updated && idx !== -1) currentCastings[idx] = updated;
+        castingDescSync(id, desc, null);   // the box being typed in is skipped (it has the focus)
+    } catch (err) {
+        logger.error('[project-portal] save casting description (optimizer) failed:', err);
+        showToast('The description was not saved: ' + (err.message || err), 'error');
     }
 }
 
@@ -3263,7 +3301,7 @@ function renderOptStagedGrid(casting) {
             const lockTip = pastOn ? `Scheduled on ${pastOn} — already happened. Hours can only be changed for today and later days.` : '';
             rows.push(`<div class="pp-opt-stg-row${pastOn ? ' pp-opt-stg-row-past' : ''}"${pastOn ? ` title="${escapeAttr(lockTip)}"` : ''}>
                 <span class="pp-opt-day-label">Day ${d}${pastOn ? ' <span class="pp-opt-past-lock" aria-label="locked">&#128274;</span>' : ''}</span>
-                <span class="pp-opt-stg-task${task ? '' : ' pp-opt-stg-task-missing'}" title="${pastOn ? escapeAttr(lockTip) : task ? 'Task from the Staging tab' : 'No task picked on the Staging tab yet'}">${task ? escapeHtml(task.toLowerCase()) : '— no task —'}</span>
+                <span class="pp-opt-stg-task${task ? '' : ' pp-opt-stg-task-missing'}" title="${pastOn ? escapeAttr(lockTip) : task ? 'Task from the Staging tab' : 'No task picked on the Staging tab yet'}">${task ? escapeHtml(taskLabel(task)) : '— no task —'}</span>
                 <input type="number" min="0" step="1" class="pp-opt-card-hours${pastOn ? ' pp-opt-card-hours-past' : ''}" data-action="staged-hours" data-casting-number="${escapeAttr(castNum)}" data-department="${escapeAttr(sec.department)}" data-day="${d}" value="${escapeAttr(hours)}" placeholder="0"${pastOn ? ' readonly data-past="1"' : ''} title="${escapeAttr(pastOn ? lockTip : (entry.description || '').trim() || 'Hours for this day')}" />
                 <span class="pp-opt-card-hours-label">hrs</span>
             </div>`);
@@ -3656,10 +3694,10 @@ function stgTaskSelectHtml(castNum, department, day, current) {
     const cur = String(current || '').trim();
     if (!opts.length) return cur ? `<span class="pp-stg-task-fixed" title="Task">${escapeHtml(cur)}</span>` : '';
     const missing = !cur ? ' pp-stg-task-missing' : '';
-    const extra = cur && !opts.includes(cur) ? `<option value="${escapeAttr(cur)}" selected>${escapeHtml(cur)}</option>` : '';
+    const extra = cur && !opts.includes(cur) ? `<option value="${escapeAttr(cur)}" selected>${escapeHtml(taskLabel(cur))}</option>` : '';
     return `<select class="pp-stg-task${missing}" data-action="grid-task" data-casting-number="${escapeAttr(castNum)}" data-department="${escapeAttr(department)}" data-day="${day}" title="${cur ? 'Task for this day (shown on the Plant Scheduler)' : 'No task picked yet — pick the task for this day'}">
         <option value=""${cur ? '' : ' selected'}>— task —</option>${extra}
-        ${opts.map(o => `<option value="${escapeAttr(o)}"${o === cur ? ' selected' : ''}>${escapeHtml(o.toLowerCase())}</option>`).join('')}
+        ${opts.map(o => `<option value="${escapeAttr(o)}"${o === cur ? ' selected' : ''}>${escapeHtml(taskLabel(o))}</option>`).join('')}
     </select>`;
 }
 async function handleSaveStagingTask(castNum, dept, day, taskName) {
@@ -3817,6 +3855,7 @@ function renderStgColumn(casting) {
                         </svg>
                     </button>
                 </div>
+                <input type="text" class="pp-opt-col-desc" data-action="casting-desc" data-casting-id="${escapeAttr(casting.id)}" value="${escapeAttr(casting.description || '')}" placeholder="(no description)" aria-label="Description of Cast ${escapeAttr(castNum)}" title="Casting description \u2014 the same one as on the Casting Inventory card and the Optimizer Hours card. Change it in any of the three; the others follow." />
             </div>
             <div class="pp-opt-deptgrid" data-casting-number="${escapeAttr(castNum)}">
                 ${sectionsHtml}
@@ -4822,6 +4861,7 @@ function renderOptColumn(casting) {
                     </button>
                 </div>
                 ${optMsCellHtml(casting.id)}
+                <input type="text" class="pp-opt-col-desc" data-action="casting-desc" data-casting-id="${escapeAttr(casting.id)}" value="${escapeAttr(casting.description || '')}" placeholder="(no description)" aria-label="Description of Cast ${escapeAttr(casting.casting_number || '')}" title="Casting description \u2014 the same one as on the Casting Inventory card. Change it here or there; the other follows." />
                 ${optReadyHtml(casting.id)}
             </div>
             ${!optScheduler ? `<div class="pp-opt-cards" data-casting-id="${escapeAttr(casting.id)}">
@@ -6753,7 +6793,7 @@ async function loadMasterBasesInto(refs) {
 }
 /** The base sizes one casting's forms are drawn with, by type: the master's (auto: long side along the panel's long
  *  side, refused when smaller than the panel), else the one typed on this tab. null = none. */
-function clEffBases(castingId, components, hand) {
+function clEffBases(castingId, components, hand, cfg = null) {
     const master = clMasterBases.get(castingId);
     const out = { ...(hand || {}) };
     if (master && master.size) for (const c of components || []) {
@@ -6761,12 +6801,351 @@ function clEffBases(castingId, components, hand) {
         if (!type || (out[type] && out[type].master)) continue;
         const m = master.get(type.toLowerCase());
         if (!m) continue;
+        const pcs = basePcs(cfg, type);                 // pieces per base: set on this tab, per casting
+        if (baseIgnored(cfg, type)) {
+            // the master's size is left out on this casting (2026-12-08): a size typed on this tab still counts,
+            // and keeps the type's pieces per base
+            if (out[type]) out[type] = { ...out[type], pcs };
+            continue;
+        }
         const l = parseDimension(m.length), w = parseDimension(m.width);
-        if (l > 0 && w > 0) out[type] = { w, l, auto: true, master: true };
+        if (l > 0 && w > 0) out[type] = { w, l, auto: true, master: true, pcs };
     }
     return Object.keys(out).length ? out : null;
 }
-function clOwnBases() { return clEffBases(clSelectedCastingId, currentCastingComponents.get(clSelectedCastingId) || [], clBases); }
+function clOwnBases() { return clEffBases(clSelectedCastingId, currentCastingComponents.get(clSelectedCastingId) || [], clBases, clFormsCfg); }
+// ---- Several pieces on one base + base sizes switched off (2026-12-08) ----
+// user: "i need a button that will ignore the base dims coming from fusion ... a job (fairfield) that has multiples
+// of one type on one base, i need to either be able put more than one type on one base (which is often) or ignore
+// base dims. or maybe both"; "think of penn med. full sheets of whatever fits. so option 3 should be the ability to
+// add a form base and all the types that fit on it. that should be done in casting layout"; ignore: "both" (per
+// type and the whole casting). One settings row per casting (utils/layout-forms.js): which master base sizes are
+// left out here, how many pieces of a type go on one base ("PCS/BASE needs to live in the layout"), and the boards
+// added here with their pieces. The type master list holds the base SIZE only.
+// The forms the tab draws come from buildForms(): pieces that share a base are ONE form under their first piece's id.
+let clFormsCfg = normLayoutForms(null);
+let clFormsCfgOthers = new Map();    // castingId -> the same setting of the other castings of the cast day
+let clFormMembers = new Map();       // the form drawn under a piece's id -> every piece on it (from the last draw)
+let clFormProblems = [];             // what the last draw could not use (pieces per base that do not fit)
+let clFormsBusy = false;
+async function loadLayoutFormsFor(ids, strict = false) {
+    const out = new Map();
+    if (!ids.length) return out;
+    try {
+        const rows = await loadSettingRows(ids.map(id => LAYOUT_FORMS_PREFIX + id), strict ? { strict: true } : {});
+        for (const [k, v] of rows) out.set(k.slice(LAYOUT_FORMS_PREFIX.length), normLayoutForms(v));
+    } catch (e) {
+        if (strict) throw e;
+        logger.warn('[project-portal] layout base settings unavailable', e);
+    }
+    return out;
+}
+/** Change this casting's setting: read it fresh, apply, save, forget the saved spots of the forms that changed
+ *  shape (they go back to the automatic packing, or to the overflow strip of a hand-made layout), redraw. */
+async function clChangeForms(change, forgetIds = []) {
+    const id = clSelectedCastingId;
+    if (!id || clFormsBusy) return false;
+    clFormsBusy = true;
+    try {
+        let fresh;
+        try { fresh = (await loadLayoutFormsFor([id], true)).get(id) || normLayoutForms(null); }
+        catch (e) { showToast('Not changed: the casting\u2019s base settings could not be read just now. Try again.', 'error', 8000); return false; }
+        if (clSelectedCastingId !== id) return false;
+        change(fresh);
+        const next = normLayoutForms(fresh);
+        next.bases = next.bases.filter(b => b.members.length);
+        try { await setSettingRow(LAYOUT_FORMS_PREFIX + id, layoutFormsStore(next)); }
+        catch (e) { logger.error('[project-portal] save layout base settings failed:', e); showToast('Not saved: ' + (e.message || e), 'error', 8000); return false; }
+        clFormsCfg = next;
+        const forget = new Set(forgetIds);
+        const had = clLayoutPositions.filter(p => forget.has(p.component_id));
+        try { await Promise.all(had.map(p => deleteLayoutPosition(p.component_id, p.area === 'A' ? 'A' : 'B'))); }
+        catch (e) { logger.warn('[project-portal] forgetting the changed forms\' spots failed', e); }
+        if (clSelectedCastingId === id) { await loadLayoutPositionsForSelected(); renderCastingLayoutTab(); }
+        scheduleLayoutBaseDerive(1200);     // a layout printed before this change is out of date
+        return true;
+    } finally { clFormsBusy = false; }
+}
+/** The base sizes the type master list holds for the types of the casting on screen, ignored or not. */
+function clMasterBasesOfCasting() {
+    const out = new Map();
+    const master = clMasterBases.get(clSelectedCastingId);
+    if (!master || !master.size) return out;
+    for (const c of currentCastingComponents.get(clSelectedCastingId) || []) {
+        const t = (c.type || '').trim();
+        if (!t || out.has(t)) continue;
+        const m = master.get(t.toLowerCase());
+        if (!m) continue;
+        const l = parseDimension(m.length), w = parseDimension(m.width);
+        if (l > 0 && w > 0) out.set(t, { w, l, master: true, pcs: basePcs(clFormsCfg, t) });
+    }
+    return out;
+}
+/** "per base" typed on a type's chip: that many pieces of the type are cast on one base, on this casting. */
+async function onClayBasePcsChange(e) {
+    const inp = e.target.closest('[data-clay-base-pcs]');
+    if (!inp) return;
+    const name = inp.dataset.clayBasePcs, t = name.trim().toLowerCase();
+    const n = pcsPerBase(inp.value);
+    if (n === basePcs(clFormsCfg, name)) { renderClayBaseNote(); return; }
+    // the forms of this type change shape: their saved spots are forgotten
+    const ids = (currentCastingComponents.get(clSelectedCastingId) || []).filter(c => (c.type || '').trim().toLowerCase() === t).map(c => c.id);
+    if (await clChangeForms(cfg => { if (n >= 2) cfg.pcs[t] = n; else delete cfg.pcs[t]; }, ids))
+        showToast(n > ids.length ? `${name}: ${n} per base, but the Casting Inventory has only ${ids.length} on this casting. Only those are drawn; check the number.`
+            : n >= 2 ? `${name}: ${n} pieces on one base, on this casting.` : `${name}: each piece on a base of its own again.`, n > ids.length ? 'warning' : 'success', n > ids.length ? 9000 : 5000);
+    else renderClayBaseNote();
+}
+async function onClayBaseBarClick(e) {
+    const chip = e.target.closest('[data-clay-base-type]');
+    if (chip) {
+        const name = chip.dataset.clayBaseType, t = name.trim().toLowerCase();
+        const off = !baseIgnored(clFormsCfg, name);
+        if (await clChangeForms(cfg => { cfg.ignore = off ? [...cfg.ignore, t] : cfg.ignore.filter(x => x !== t); }))
+            showToast(off ? `${name}: base size ignored on this casting. Its forms are drawn at inventory size + mold offset.` : `${name}: drawn at its base size again.`, 'success', 5000);
+        return;
+    }
+    const all = e.target.closest('[data-clay-base-all]');
+    if (all) {
+        const off = all.dataset.clayBaseAll === 'ignore';
+        if (await clChangeForms(cfg => { cfg.ignoreAll = off; }))
+            showToast(off ? 'Every base size of the type master list is ignored on this casting: forms are drawn at inventory size + mold offset.' : 'The base sizes of the type master list are used again on this casting.', 'success', 6000);
+        return;
+    }
+    if (e.target.closest('[data-clay-own-add]')) { openAddBaseModal(null); return; }
+    const del = e.target.closest('[data-clay-own-del]');
+    if (del) {
+        const b = clFormsCfg.bases.find(x => x.id === del.dataset.clayOwnDel);
+        if (!b) return;
+        if (!window.confirm(`Remove "${b.name || 'Base'}"?\n\nIts ${b.members.length} piece${b.members.length === 1 ? '' : 's'} go back to forms of their own.`)) return;
+        if (await clChangeForms(cfg => { cfg.bases = cfg.bases.filter(x => x.id !== b.id); }, b.members)) showToast(`"${b.name || 'Base'}" removed.`, 'success', 4000);
+        return;
+    }
+    const ed = e.target.closest('[data-clay-own]');
+    if (ed) openAddBaseModal(ed.dataset.clayOwn);
+}
+/** The bar above the drawing: the base sizes the type master list gives this casting's types (click one to leave it
+ *  out here, or all of them), the boards added on this tab, and what could not be used. */
+function renderClayBaseNote() {
+    const anchor = document.getElementById('pp-clay-error');
+    if (!anchor) return;
+    let el = document.getElementById('pp-clay-base-note');
+    if (!clSelectedCastingId || layoutConditionOf(clSelectedCastingId)) { if (el) el.remove(); return; }
+    if (!el) {
+        el = document.createElement('div'); el.id = 'pp-clay-base-note'; el.className = 'pp-clay-base-note';
+        anchor.insertAdjacentElement('afterend', el);
+        el.addEventListener('click', onClayBaseBarClick);
+        el.addEventListener('change', onClayBasePcsChange);
+    }
+    const mine = clMasterBasesOfCasting();
+    const bad = clBadBases(), badTypes = new Set(bad.map(x => x.split(':')[0]));
+    const allOff = !!clFormsCfg.ignoreAll;
+    const nOfType = new Map();
+    for (const c of currentCastingComponents.get(clSelectedCastingId) || []) { const k = (c.type || '').trim(); if (k) nOfType.set(k, (nOfType.get(k) || 0) + 1); }
+    const chips = [...mine].map(([t, b]) => {
+        const off = baseIgnored(clFormsCfg, t);
+        const tip = off
+            ? `${t}: the base size of the type master list (${baseWords(b)}) is NOT used on this casting. Its forms are drawn at inventory size + mold offset.${allOff ? ' "Use the base sizes again" switches them back on.' : ' Click to use it again.'}`
+            : `${t}: drawn at the real base size ${baseWords(b)} from the type master list (Casting Inventory tab). No mold offset is added, the space between forms still is.${b.pcs >= 2 ? ` ${b.pcs} pieces on each base.` : ''} Click to ignore this base size on this casting.`;
+        // "per base": only where this casting has 2+ pieces of the type, and the base size is in use
+        const pcsBox = (nOfType.get(t) || 0) >= 2 && !off
+            ? `<label class="pp-clay-base-pcs" title="${escapeAttr(`How many ${t} pieces are cast on ONE base, on this casting (it has ${nOfType.get(t)}). Blank or 1 = each piece on a base of its own.`)}"><input type="number" min="1" max="99" step="1" placeholder="1" data-clay-base-pcs="${escapeAttr(t)}" value="${b.pcs >= 2 ? b.pcs : ''}" aria-label="${escapeAttr(t)} pieces per base"> per base</label>` : '';
+        return `<span class="pp-clay-base-grp"><button type="button" class="pp-clay-base-chip${off ? ' pp-clay-base-off' : ''}${badTypes.has(t) ? ' pp-clay-base-chipbad' : ''}" data-clay-base-type="${escapeAttr(t)}" aria-pressed="${off ? 'false' : 'true'}"${allOff ? ' disabled' : ''} title="${escapeAttr(tip)}"><b>${escapeHtml(t)}</b> ${escapeHtml(baseWords(b))}${off ? ' <i>ignored</i>' : ''}</button>${pcsBox}</span>`;
+    }).join('');
+    const anyOn = [...mine.keys()].some(t => !baseIgnored(clFormsCfg, t));
+    const masterLine = !mine.size ? '' : `<div class="pp-clay-base-line">
+            <span class="pp-clay-base-lead" title="Base L / Base W of the type master list (Casting Inventory tab), typed there or sent from Fusion. A form with a base size is drawn at that size: the mold offset is not added, the space between forms still is.">Base sizes from the type master list</span>
+            ${chips}
+            <button type="button" class="pp-clay-base-all" data-clay-base-all="${allOff ? 'use' : 'ignore'}" title="${allOff ? 'Draw the forms of this casting at the base sizes of the type master list again' : 'Leave out EVERY base size of the type master list on this casting: all forms are drawn at inventory size + mold offset. The master list itself is not changed.'}">${allOff ? 'Use the base sizes again' : 'Ignore all base sizes'}</button>
+            <span class="pp-clay-base-hint">${anyOn ? 'no mold offset on these \u00b7 click a size to ignore it on this casting \u00b7 "per base" = pieces cast on one base' : 'all ignored on this casting: forms drawn at inventory size + mold offset'}</span>
+        </div>`;
+    const dayIds = new Set(clCompsOfDay().map(c => c.id));
+    const allIds = new Set((currentCastingComponents.get(clSelectedCastingId) || []).map(c => c.id));
+    const own = clFormsCfg.bases.map(b => {
+        const here = b.members.filter(id => dayIds.has(id)).length, alive = b.members.filter(id => allIds.has(id)).length;
+        const pcs = clMultiDay() && here !== alive ? `${here} of ${alive} pcs on this day` : `${alive} pc${alive === 1 ? '' : 's'}`;
+        return `<span class="pp-clay-own-chip${alive ? '' : ' pp-clay-own-empty'}"><button type="button" class="pp-clay-own-edit" data-clay-own="${escapeAttr(b.id)}" title="Change this base: its name, its size, the pieces on it"><b>${escapeHtml(b.name || 'Base')}</b> ${escapeHtml(inchesText(b.l))}\u00d7${escapeHtml(inchesText(b.w))}\u2033 \u00b7 ${pcs}</button><button type="button" class="pp-clay-own-del" data-clay-own-del="${escapeAttr(b.id)}" title="Remove this base: its pieces go back to forms of their own" aria-label="Remove ${escapeAttr(b.name || 'base')}">&times;</button></span>`;
+    }).join('');
+    const ownLine = `<div class="pp-clay-base-line">
+            <span class="pp-clay-base-lead pp-clay-own-lead" title="A board that holds several pieces, of one type or of different types (full sheets of whatever fits). It is drawn as ONE form at the board's size, with the pieces drawn on it. Only on this casting.">Bases added here</span>
+            ${own || '<span class="pp-clay-base-hint">none</span>'}
+            <button type="button" class="pp-clay-own-add" data-clay-own-add title="Add a board (a base) and tick the pieces that go on it: several of one type, or different types. Drawn as one form at the board's size.">+ Add a base</button>
+        </div>`;
+    const pcsBad = clFormProblems.filter(p => p.kind === 'pcs').map(p => `${p.type}: ${p.n} pieces do not fit on one base ${inchesText(Math.max(p.w, p.l))}\u00d7${inchesText(Math.min(p.w, p.l))}\u2033`);
+    const warn = (bad.length ? `<span class="pp-clay-base-bad" title="A base cannot be smaller than the concrete it holds: the wrong part was measured, or a size was mistyped. Correct Base L / Base W on the type master list (Casting Inventory tab). Until then these forms are drawn at inventory size + mold offset.">BASE SIZE NOT USED — ${bad.map(escapeHtml).join(' \u00b7 ')}. Drawn at inventory size + mold offset; correct it on the type master list.</span>` : '')
+        + (pcsBad.length ? `<span class="pp-clay-base-bad" title="The number typed in 'per base' is more than fits on the base size of the type master list. Until the number is corrected here, or the base size on the master list, these are drawn one piece per base.">PIECES PER BASE NOT USED — ${pcsBad.map(escapeHtml).join(' \u00b7 ')}. Drawn one piece per base; correct the "per base" number above.</span>` : '');
+    // "per base" asks for more pieces than there are (user 2026-12-08: "is there a warning if you try to place more
+    // than the casting inventory shows"). Only the pieces of the Casting Inventory are ever drawn; this says so.
+    const nShown = new Map();
+    for (const c of clCompsOfDay()) { const k = (c.type || '').trim(); if (k) nShown.set(k, (nShown.get(k) || 0) + 1); }
+    const where = clMultiDay() ? `Day ${clDayN}` : 'the Casting Inventory';
+    const pcsOver = [...mine].filter(([t, b]) => !baseIgnored(clFormsCfg, t) && b.pcs >= 2 && (nShown.get(t) || 0) >= 1 && b.pcs > nShown.get(t))
+        .map(([t, b]) => `${t}: ${b.pcs} per base, but ${where} has only ${nShown.get(t)}`);
+    const overWarn = pcsOver.length ? `<span class="pp-clay-base-bad" title="The 'per base' number is higher than the pieces of this type the Casting Inventory holds for this casting${clMultiDay() ? ' on this cast day' : ''}. Only the pieces of the inventory are drawn. Lower the number, or add the pieces on the Casting Inventory tab.">PER BASE IS MORE THAN THE INVENTORY \u2014 ${pcsOver.map(escapeHtml).join(' \u00b7 ')}. Only the inventory's pieces are drawn; check the number or the inventory.</span>` : '';
+    el.innerHTML = masterLine + ownLine + (warn || overWarn ? `<div class="pp-clay-base-line">${warn}${overWarn}</div>` : '');
+}
+// ---- "Add a base": a board and the pieces on it (2026-12-08) ----
+let clAbEl = null, clAbBaseId = null, clAbPieces = [];
+const clAbSize = () => ({ l: parseDimension(document.getElementById('pp-clay-ab-l').value), w: parseDimension(document.getElementById('pp-clay-ab-w').value) });
+const clAbTicked = () => [...clAbEl.querySelectorAll('[data-ab-piece]:checked')].map(x => x.dataset.abPiece);
+/** The type boxes follow their pieces; the line under the tools says whether the ticked pieces fit the size typed. */
+function clAbRefresh() {
+    for (const box of clAbEl.querySelectorAll('[data-ab-type]')) {
+        const kids = [...box.closest('.pp-clay-ab-type').querySelectorAll('[data-ab-piece]:not(:disabled)')];
+        const on = kids.filter(k => k.checked).length;
+        box.checked = kids.length > 0 && on === kids.length;
+        box.indeterminate = on > 0 && on < kids.length;
+        box.disabled = !kids.length;
+    }
+    const ids = new Set(clAbTicked()), { l, w } = clAbSize();
+    const picked = clAbPieces.filter(p => ids.has(p.id));
+    const n = `${picked.length} piece${picked.length === 1 ? '' : 's'} ticked`;
+    let cls = '', text = '';
+    if (!(l > 0 && w > 0)) text = `${n}. Enter the base size to check the fit.`;
+    else if (!picked.length) text = 'Tick the pieces that go on this base.';
+    else if (packPieces(picked, w, l).fits) { cls = 'ok'; text = `${n}: they fit on ${inchesText(l)} \u00d7 ${inchesText(w)}\u2033.`; }
+    else { cls = 'warn'; text = `${n}: the automatic check cannot fit them all on ${inchesText(l)} \u00d7 ${inchesText(w)}\u2033. You can still save; the base is then marked on the drawing.`; }
+    const state = document.getElementById('pp-clay-ab-state');
+    state.className = 'pp-clay-ab-state' + (cls ? ' pp-clay-ab-' + cls : '');
+    state.textContent = text;
+}
+/** Tick, largest first, every free piece that still fits beside the ones already ticked. */
+function clAbTickWhatFits() {
+    const { l, w } = clAbSize();
+    const err = document.getElementById('pp-clay-ab-err');
+    if (!(l > 0 && w > 0)) { err.textContent = 'Enter the base size first (inches; fractions like 25-1/4 are fine).'; err.hidden = false; return; }
+    err.hidden = true;
+    const boxes = new Map([...clAbEl.querySelectorAll('[data-ab-piece]:not(:disabled)')].map(b => [b.dataset.abPiece, b]));
+    const chosen = clAbPieces.filter(p => boxes.get(p.id)?.checked);
+    const rest = clAbPieces.filter(p => boxes.has(p.id) && !boxes.get(p.id).checked).sort((a, b) => b.w * b.l - a.w * a.l);
+    for (const p of rest) if (packPieces([...chosen, p], w, l).fits) { chosen.push(p); boxes.get(p.id).checked = true; }
+    clAbRefresh();
+}
+function openAddBaseModal(baseId) {
+    if (!clSelectedCastingId || layoutConditionOf(clSelectedCastingId)) return;
+    const editing = baseId ? clFormsCfg.bases.find(b => b.id === baseId) : null;
+    if (baseId && !editing) return;
+    clAbBaseId = editing ? editing.id : null;
+    clAbPieces = clCompsOfDay().map(c => ({ id: c.id, type: (c.type || '').trim(), label: (c.panel_id || c.type || '').trim() || 'piece', w: parseDimension(c.width), l: parseDimension(c.length) })).filter(p => p.id && p.w > 0 && p.l > 0);
+    if (!clAbPieces.length) { showToast('This casting has no pieces with a width and a length to put on a base.', 'info', 6000); return; }
+    if (!clAbEl) {
+        clAbEl = document.createElement('div');
+        clAbEl.id = 'pp-clay-ab-modal';
+        clAbEl.className = 'pp-modal-backdrop';
+        clAbEl.hidden = true;
+        clAbEl.innerHTML = `<div class="pp-modal pp-clay-ab" role="dialog" aria-modal="true" aria-labelledby="pp-clay-ab-title">
+            <div class="pp-modal-header"><h2 id="pp-clay-ab-title">Add a base</h2><button type="button" class="pp-modal-close" data-ab="cancel" aria-label="Close">&times;</button></div>
+            <form class="pp-modal-body" id="pp-clay-ab-form">
+                <p class="pp-muted" id="pp-clay-ab-info"></p>
+                <div class="pp-clay-base-row">
+                    <label class="pp-field"><span class="pp-field-label">Name</span><input type="text" id="pp-clay-ab-name" maxlength="40" autocomplete="off"></label>
+                    <label class="pp-field"><span class="pp-field-label">Base length (in)</span><input type="text" id="pp-clay-ab-l" autocomplete="off" placeholder="e.g. 144"></label>
+                    <label class="pp-field"><span class="pp-field-label">Base width (in)</span><input type="text" id="pp-clay-ab-w" autocomplete="off" placeholder="e.g. 60"></label>
+                </div>
+                <div class="pp-clay-ab-quick" id="pp-clay-ab-quick"></div>
+                <div class="pp-clay-ab-tools"><b>Pieces on this base</b><button type="button" class="pp-clay-ab-btn" data-ab="fit" title="Ticks, largest first, every free piece that still fits on the base beside the ones already ticked">Tick what fits</button><button type="button" class="pp-clay-ab-btn" data-ab="none">Untick all</button></div>
+                <div class="pp-clay-ab-state" id="pp-clay-ab-state"></div>
+                <div class="pp-clay-ab-list" id="pp-clay-ab-list"></div>
+                <span class="pp-field-error" id="pp-clay-ab-err" hidden></span>
+                <div class="pp-modal-actions">
+                    <button type="button" class="pp-secondary-btn" data-ab="remove" id="pp-clay-ab-remove">Remove this base</button>
+                    <button type="button" class="pp-secondary-btn" data-ab="cancel">Cancel</button>
+                    <button type="submit" class="pp-primary-btn">Save base</button>
+                </div>
+            </form></div>`;
+        document.body.appendChild(clAbEl);
+        clAbEl.addEventListener('click', async (e) => {
+            if (e.target === clAbEl || e.target.closest('[data-ab="cancel"]')) { clAbEl.hidden = true; return; }
+            const size = e.target.closest('[data-ab-size]');
+            if (size) {
+                const [l, w] = size.dataset.abSize.split('x');
+                document.getElementById('pp-clay-ab-l').value = inchesText(l);
+                document.getElementById('pp-clay-ab-w').value = inchesText(w);
+                clAbRefresh();
+                return;
+            }
+            if (e.target.closest('[data-ab="fit"]')) { clAbTickWhatFits(); return; }
+            if (e.target.closest('[data-ab="none"]')) { clAbEl.querySelectorAll('[data-ab-piece]:not(:disabled)').forEach(b => { b.checked = false; }); clAbRefresh(); return; }
+            if (e.target.closest('[data-ab="remove"]')) {
+                const b = clFormsCfg.bases.find(x => x.id === clAbBaseId);
+                if (!b || !window.confirm(`Remove "${b.name || 'Base'}"?\n\nIts ${b.members.length} piece${b.members.length === 1 ? '' : 's'} go back to forms of their own.`)) return;
+                clAbEl.hidden = true;
+                if (await clChangeForms(cfg => { cfg.bases = cfg.bases.filter(x => x.id !== b.id); }, b.members)) showToast(`"${b.name || 'Base'}" removed.`, 'success', 4000);
+            }
+        });
+        clAbEl.addEventListener('change', (e) => {
+            const t = e.target.closest('[data-ab-type]');
+            if (t) t.closest('.pp-clay-ab-type').querySelectorAll('[data-ab-piece]:not(:disabled)').forEach(b => { b.checked = t.checked; });
+            if (t || e.target.closest('[data-ab-piece]')) clAbRefresh();
+        });
+        clAbEl.addEventListener('input', (e) => { if (e.target.id === 'pp-clay-ab-l' || e.target.id === 'pp-clay-ab-w') clAbRefresh(); });
+        clAbEl.querySelector('#pp-clay-ab-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const err = document.getElementById('pp-clay-ab-err');
+            const { l, w } = clAbSize();
+            if (!(l > 0 && w > 0)) { err.textContent = 'Enter the base length and width in inches (fractions like 25-1/4 are fine).'; err.hidden = false; return; }
+            const ticked = clAbTicked();
+            if (!ticked.length) { err.textContent = 'Tick at least one piece that goes on this base.'; err.hidden = false; return; }
+            err.hidden = true;
+            const id = clAbBaseId || newBaseId();
+            const was = clFormsCfg.bases.find(b => b.id === id) || null;
+            const listed = new Set(clAbPieces.map(p => p.id));          // the pieces this window shows: one cast day's
+            const name = (document.getElementById('pp-clay-ab-name').value || '').trim() || 'Base';
+            const size = { w: Math.round(w * 16) / 16, l: Math.round(l * 16) / 16 };
+            const members = [...(was ? was.members.filter(m => !listed.has(m)) : []), ...ticked];   // its pieces of the other days stay
+            const same = !!was && was.w === size.w && was.l === size.l && was.members.length === members.length && was.members.every(m => members.includes(m));
+            clAbEl.hidden = true;
+            const ok = await clChangeForms(cfg => {
+                for (const b of cfg.bases) if (b.id !== id) b.members = b.members.filter(m => !ticked.includes(m));   // a piece sits on one base
+                const cur = cfg.bases.find(b => b.id === id);
+                if (cur) Object.assign(cur, { name, ...size, members }); else cfg.bases.push({ id, name, ...size, members });
+            }, same ? [] : [...new Set([...(was ? was.members : []), ...ticked])]);
+            if (ok) {
+                markWorking(clSelectedCastingId, 'Casting Layout', 'Forms laid out');
+                showToast(`"${name}" ${was ? 'changed' : 'added'}: ${ticked.length} piece${ticked.length === 1 ? '' : 's'} on one ${inchesText(size.l)} \u00d7 ${inchesText(size.w)}\u2033 base.${same ? '' : ' Check where it landed: on a hand-made layout it waits in the overflow strip.'}`, 'success', 7000);
+            }
+        });
+    }
+    const multi = clMultiDay();
+    document.getElementById('pp-clay-ab-title').textContent = editing ? `Base \u2014 ${editing.name || 'Base'}` : 'Add a base';
+    document.getElementById('pp-clay-ab-info').textContent = 'One board that holds several pieces, of one type or of different types. It is drawn as ONE form at the size below (no mold offset), with the pieces drawn on it. Only on this casting'
+        + (multi ? `, and this window lists the pieces of Day ${clDayN} (${clDayLabel(clDateNow())}).` : '.');
+    const used = new Set(clFormsCfg.bases.map(b => (b.name || '').toLowerCase()));
+    let n = clFormsCfg.bases.length + 1;
+    while (used.has(`base ${n}`)) n++;
+    document.getElementById('pp-clay-ab-name').value = editing ? (editing.name || 'Base') : `Base ${n}`;
+    document.getElementById('pp-clay-ab-l').value = editing ? inchesText(editing.l) : '';
+    document.getElementById('pp-clay-ab-w').value = editing ? inchesText(editing.w) : '';
+    // quick sizes: the two sheet sizes, and each base size the type master list holds for this casting's types
+    const quick = [['144x60', '5 \u00d7 12 sheet (144 \u00d7 60)'], ['96x48', '4 \u00d7 8 sheet (96 \u00d7 48)']];
+    const seen = new Set(quick.map(q => q[0]));
+    for (const [t, b] of clMasterBasesOfCasting()) {
+        const key = `${Math.max(b.l, b.w)}x${Math.min(b.l, b.w)}`;
+        if (seen.has(key)) { const q = quick.find(x => x[0] === key); if (q && !q[1].includes('sheet')) q[1] = q[1].replace(' base ', `, ${t} base `); continue; }
+        seen.add(key); quick.push([key, `${t} base (${baseWords(b)})`]);
+    }
+    document.getElementById('pp-clay-ab-quick').innerHTML = '<span>Quick sizes:</span>' + quick.map(([k, words]) => `<button type="button" class="pp-clay-ab-btn" data-ab-size="${escapeAttr(k)}">${escapeHtml(words)}</button>`).join('');
+    // the pieces, by type; a piece already on another base added here is shown and cannot be ticked
+    const onOther = new Map();
+    for (const b of clFormsCfg.bases) if (!editing || b.id !== editing.id) for (const m of b.members) onOther.set(m, b.name || 'another base');
+    const mine = new Set(editing ? editing.members : []);
+    const byType = new Map();
+    for (const p of clAbPieces) { const k = p.type || '(no type)'; if (!byType.has(k)) byType.set(k, []); byType.get(k).push(p); }
+    document.getElementById('pp-clay-ab-list').innerHTML = [...byType].map(([t, list]) => {
+        const sizes = [...new Set(list.map(p => `${inchesText(Math.max(p.w, p.l))} \u00d7 ${inchesText(Math.min(p.w, p.l))}\u2033`))];
+        return `<div class="pp-clay-ab-type">
+            <label class="pp-clay-ab-typehead"><input type="checkbox" data-ab-type="${escapeAttr(t)}"> <b>${escapeHtml(t)}</b> <span>${escapeHtml(sizes.join(', '))} \u00b7 ${list.length} pc${list.length === 1 ? '' : 's'}</span></label>
+            <div class="pp-clay-ab-pcs">${list.map(p => {
+                const other = onOther.get(p.id);
+                return `<label class="pp-clay-ab-pc${other ? ' pp-clay-ab-taken' : ''}"${other ? ` title="Already on ${escapeAttr(other)}. Take it off there first."` : ''}><input type="checkbox" data-ab-piece="${escapeAttr(p.id)}"${mine.has(p.id) ? ' checked' : ''}${other ? ' disabled' : ''}> ${escapeHtml(p.label)}${other ? ` <i>(on ${escapeHtml(other)})</i>` : ''}</label>`;
+            }).join('')}</div>
+        </div>`;
+    }).join('');
+    document.getElementById('pp-clay-ab-remove').hidden = !editing;
+    document.getElementById('pp-clay-ab-err').hidden = true;
+    clAbEl.hidden = false;
+    clAbRefresh();
+    document.getElementById(editing ? 'pp-clay-ab-name' : 'pp-clay-ab-l').focus();
+}
 const baseWords = (b) => b.master ? `${inchesText(Math.max(b.w, b.l))}×${inchesText(Math.min(b.w, b.l))}″` : `${inchesText(b.w)}×${inchesText(b.l)}″`;
 /** Master base sizes that cannot be used on this casting: smaller than the panel they have to hold. */
 function clBadBases() {
@@ -6780,20 +7159,6 @@ function clBadBases() {
         if (r && r.bad) bad.set(t, `${t}: base ${baseWords(b)} is smaller than the panel ${inchesText(Math.max(w, l))}×${inchesText(Math.min(w, l))}″`);
     }
     return [...bad.values()];
-}
-/** A line above the drawing: which forms are drawn at the master's base size, and which base sizes were refused. */
-function renderClayBaseNote() {
-    const anchor = document.getElementById('pp-clay-error');
-    if (!anchor) return;
-    let el = document.getElementById('pp-clay-base-note');
-    const eff = clOwnBases() || {};
-    const bad = layoutConditionOf(clSelectedCastingId) ? [] : clBadBases();
-    const badTypes = new Set(bad.map(x => x.split(':')[0]));
-    const used = layoutConditionOf(clSelectedCastingId) ? [] : Object.entries(eff).filter(([t, b]) => b.master && !badTypes.has(t));
-    if (!used.length && !bad.length) { if (el) el.remove(); return; }
-    if (!el) { el = document.createElement('div'); el.id = 'pp-clay-base-note'; el.className = 'pp-clay-base-note'; anchor.insertAdjacentElement('afterend', el); }
-    el.innerHTML = (used.length ? `<span class="pp-clay-base-used" title="Base L / Base W of the type master list (Casting Inventory tab). These forms are drawn at the real base size: the mold offset is not added, the space between forms still is.">Base sizes from the type master list: ${used.map(([t, b]) => `<b>${escapeHtml(t)}</b> ${escapeHtml(baseWords(b))}`).join(' · ')} — no mold offset on these</span>` : '')
-        + (bad.length ? `<span class="pp-clay-base-bad" title="A base cannot be smaller than the concrete it holds: the wrong part was measured, or a size was mistyped. Correct Base L / Base W on the type master list (Casting Inventory tab). Until then these forms are drawn at inventory size + mold offset.">BASE SIZE NOT USED — ${bad.map(escapeHtml).join(' · ')}. Drawn at inventory size + mold offset; correct it on the type master list.</span>` : '');
 }
 async function loadLayoutBasesFor(ids) {
     const out = new Map();
@@ -6813,6 +7178,13 @@ let clBaseModalEl = null, clBaseModalType = '';
 /** Click on an overflow form: set the real base size of its type (all forms of that type). */
 function openBaseModal(rec) {
     const mold = rec && rec.mold;
+    if (mold?.group) {
+        // several pieces on one base (2026-12-08): a board added here opens its own window; one made by the type's
+        // "per base" number is changed in the bar
+        if (mold.group.custom) openAddBaseModal(mold.group.baseId);
+        else showToast(`${mold.label}: these ${mold.group.pieces.length} pieces share one base because of the "per base" number of this type in the bar above the drawing. Change it there.`, 'info', 9000);
+        return;
+    }
     const type = (mold?.type || '').trim() || (mold?.label || '').trim();
     if (!type) return;
     const fromMaster = (clOwnBases() || {})[type];
@@ -6914,7 +7286,7 @@ function checkFitment() {
         showToast(msg, 'info', 6000);
         return;
     }
-    const components = clCompsOfDay();
+    const components = buildForms(clCompsOfDay(), clOwnBases(), clFormsCfg).forms;   // pieces that share a base are one form
     const sides = clSelectedArea === 'AB' ? ['B', 'A'] : [clSelectedArea === 'A' ? 'A' : 'B'];
     let comps = components;
     const lines = [];
@@ -7008,7 +7380,6 @@ function clCompsOfDay(n = clDayN) {
 }
 /** The saved spots that belong to a set of forms (a day's forms only see their own). */
 function clPositionsOf(components) {
-    if (!clMultiDay()) return clLayoutPositions;
     const ids = new Set(components.map(c => c.id));
     return clLayoutPositions.filter(p => ids.has(p.component_id));
 }
@@ -7064,6 +7435,7 @@ function clSetDay(n) {
 /** Move forms of this casting to another cast day. A form that changes day leaves its saved spot behind. */
 async function clMoveToDay(componentIds, n) {
     if (!clMultiDay() || !componentIds.length) return;
+    componentIds = [...new Set(componentIds.flatMap(id => clFormMembers.get(id) || [id]))];   // a shared base goes with all its pieces
     const forId = clSelectedCastingId;
     const freshCfg = await refreshCastDaysCfg(forId);   // someone else may have changed the split meanwhile
     if (!freshCfg || clSelectedCastingId !== forId) return;      // not read, or another casting was picked: nothing changes
@@ -7136,10 +7508,11 @@ function renderClayDays() {
     }).join('');
     const bubbles = clDay.dates.map((date, i) => {
         const n = i + 1, list = perDay[i], types = typeLine(list);
+        const nForms = buildForms(list, clOwnBases(), clFormsCfg).forms.length;     // pieces that share a base are one form
         const shown = types.length > 4 ? types.slice(0, 4).join(', ') + ` +${types.length - 4} more` : types.join(', ');
         return `<button type="button" class="pp-clay-day${n === clDayN ? ' pp-clay-day-on' : ''}" data-clay-day="${n}" aria-pressed="${n === clDayN}" title="${escapeAttr(`Day ${n} of ${nDays} · ${clDayLabel(date)}. Click to lay this day out; drag a form here to cast it on this day.${types.length ? ' Forms: ' + types.join(', ') : ''}`)}">
             <span class="pp-clay-day-top">DAY ${n} · ${escapeHtml(clDayLabel(date))}</span>
-            <span class="pp-clay-day-forms">${ownCond ? 'special condition: no form layout' : `<b>${list.length}</b> form${list.length === 1 ? '' : 's'}${shown ? ' · ' + escapeHtml(shown) : ''}`}</span>
+            <span class="pp-clay-day-forms">${ownCond ? 'special condition: no form layout' : `<b>${nForms}</b> form${nForms === 1 ? '' : 's'}${shown ? ' · ' + escapeHtml(shown) : ''}`}</span>
             <span class="pp-clay-day-sides">${sidesHtml(n)}</span>
         </button>`;
     }).join('');
@@ -7162,6 +7535,7 @@ async function loadCastDayContext() {
     const id = clSelectedCastingId;
     clDay = { castingId: id, dates: [], source: '', others: [] };
     clBasesOthers = new Map();
+    clFormsCfgOthers = new Map();
     clDaysCfgOthers = new Map();
     clDayViews = new Map();
     const casting = currentCastings.find(c => c.id === id);
@@ -7237,6 +7611,7 @@ async function loadCastDayContext() {
         ]);
         const posBy = new Map(sided.map((o, i) => [o.id, posList[i] || []]));
         clBasesOthers = await loadLayoutBasesFor(sided.map(o => o.id));
+        clFormsCfgOthers = await loadLayoutFormsFor(sided.map(o => o.id));
         // their base sizes from their own type master lists (other jobs included): the room they take is the real one
         await loadMasterBasesInto(sided.map(o => ({ id: o.id })));
         for (const o of others) {
@@ -7282,8 +7657,10 @@ function clBlockedFor(area) {
     for (const o of clTakenBy(area)) {
         if (o.cond || !o.components.length) continue;
         const label = clShortLabel(o);
-        let comps = o.components;
-        const common = { offsetPerSide: clOffsetPerSide, gapBetween: clGapBetween, positions: o.positions, bases: clEffBases(o.id, o.components, clBasesOthers.get(o.id)) };
+        const oCfg = clFormsCfgOthers.get(o.id) || null;
+        const oBases = clEffBases(o.id, o.components, clBasesOthers.get(o.id), oCfg);
+        let comps = buildForms(o.components, oBases, oCfg).forms;     // their shared bases take the room of one form each
+        const common = { offsetPerSide: clOffsetPerSide, gapBetween: clGapBetween, positions: o.positions, bases: oBases };
         if (o.casting_side === 'AB') {
             // Both sides: their Side B is packed first, the leftover continues on Side A (this tab's own rule).
             const rB = computeLayoutRects({ ...common, components: comps, area: 'B', blocked: area === 'B' ? out.slice() : clBlockedCondOnly('B') });
@@ -7524,6 +7901,7 @@ async function loadLayoutPositionsForSelected() {
             ? await loadLayoutPositions(clSelectedCastingId)
             : [];
         clBases = clSelectedCastingId ? ((await loadLayoutBasesFor([clSelectedCastingId])).get(clSelectedCastingId) || {}) : {};
+        clFormsCfg = (clSelectedCastingId && (await loadLayoutFormsFor([clSelectedCastingId])).get(clSelectedCastingId)) || normLayoutForms(null);
         const ownCasting = currentCastings.find(c => c.id === clSelectedCastingId);
         if (ownCasting) await loadMasterBasesInto([clMasterRef(ownCasting)]);
         scheduleLayoutBaseDerive(900);
@@ -7546,7 +7924,11 @@ function renderCastingLayoutTab() {
     syncClaySideSelect();        // the side belongs to the day on screen
 
     const casting = currentCastings.find(c => c.id === clSelectedCastingId);
-    const components = clCompsOfDay();     // a casting with 2+ cast days: the forms of the day on screen
+    // A casting with 2+ cast days: the pieces of the day on screen. Pieces that share a base are ONE form (2026-12-08).
+    const built = buildForms(clCompsOfDay(), clOwnBases(), clFormsCfg);
+    const components = built.forms;
+    clFormMembers = built.members;
+    clFormProblems = built.problems;
     const title = casting
         ? `${currentProjectNumber} — ${castingLayoutLabel(casting)}${clMultiDay() ? ` — DAY ${clDayN} of ${clDayCount()} · ${clDayLabel(clDateNow())}` : ''}`
         : 'Casting Layout';
@@ -7765,16 +8147,27 @@ Print a SPECIAL CONDITION NOTICE for the job folder instead?`)) printLayoutCondi
 const CL_PRINT_PREFIX = (typeof window !== 'undefined' && window.__LAYOUT_PRINT_PREFIX) || 'layout_print:';
 const BASE_CHANGED_NOTE = 'Base size entered or changed after the layout was printed — print it again';
 /** The master base sizes a casting's layout depends on, as one comparable text ("ta=61.875x18|tc=..."); '' = none. */
-function layoutBaseFingerprint(castingId, master) {
-    if (!master || !master.size) return '';
-    const mine = new Set(getInventoryFor(castingId).map(r => String(r.type || '').trim().toLowerCase()).filter(Boolean));
+function layoutBaseFingerprint(castingId, master, cfg = null) {
+    // 2026-12-08: the print also depends on what this casting does with the bases. A base size ignored here counts as
+    // "no base size"; pieces per base count where the casting has 2+ pieces of the type; the boards added on the tab
+    // count as a whole. A casting that uses none of these has exactly the fingerprint it had before.
     const parts = [];
-    for (const t of mine) {
-        const m = master.get(t);
-        if (!m) continue;
-        const l = parseDimension(m.length), w = parseDimension(m.width);
-        if (l > 0 && w > 0) parts.push(`${t}=${Math.max(l, w)}x${Math.min(l, w)}`);
+    if (master && master.size) {
+        const pieces = new Map();
+        for (const r of getInventoryFor(castingId)) {
+            const t = String(r.type || '').trim().toLowerCase();
+            if (t) pieces.set(t, (pieces.get(t) || 0) + Math.max(0, parseInt(r.quantity, 10) || 0) + Math.max(0, parseInt(r.extras, 10) || 0));
+        }
+        for (const [t, n] of pieces) {
+            const m = master.get(t);
+            if (!m || baseIgnored(cfg, t)) continue;
+            const l = parseDimension(m.length), w = parseDimension(m.width);
+            const pcs = basePcs(cfg, t);
+            if (l > 0 && w > 0) parts.push(`${t}=${Math.max(l, w)}x${Math.min(l, w)}${pcs >= 2 && n >= 2 ? '*' + pcs : ''}`);
+        }
     }
+    const own = layoutFormsBasesText(cfg);
+    if (own) parts.push('#bases=' + invHash(own));
     return parts.sort().join('|');
 }
 /** The layout has just been printed: it is compared with these base sizes from here on. */
@@ -7785,7 +8178,8 @@ async function saveLayoutPrintRecord(castingId) {
         if (currentCastingInventoryLoadedFor !== currentProjectNumber) await loadAllInventoryForCurrentProject();
         const bases = await loadTypeMasterBases([clMasterRef(c)]);
         if (!bases.has(castingId)) return;                           // the list could not be read: the old record stays
-        const fp = layoutBaseFingerprint(castingId, bases.get(castingId));
+        const cfg = (await loadLayoutFormsFor([castingId], true)).get(castingId) || null;   // not read = an error: the old record stays
+        const fp = layoutBaseFingerprint(castingId, bases.get(castingId), cfg);
         const key = CL_PRINT_PREFIX + castingId;
         const had = (await loadSettingRows([key])).get(key);
         if (fp || had) await setSettingRow(key, fp ? { fp, at: new Date().toISOString() } : null);
@@ -7810,7 +8204,7 @@ async function deriveLayoutBaseMilestones() {
         const open = printed().filter(c => castDayInfo(c).state !== 'done');
         if (!open.length) return;
         if (currentCastingInventoryLoadedFor !== pn) await loadAllInventoryForCurrentProject();
-        const [bases, recs] = await Promise.all([loadTypeMasterBases(open.map(clMasterRef)), loadSettingRows(open.map(c => CL_PRINT_PREFIX + c.id), { strict: true })]);
+        const [bases, recs, cfgs] = await Promise.all([loadTypeMasterBases(open.map(clMasterRef)), loadSettingRows(open.map(c => CL_PRINT_PREFIX + c.id), { strict: true }), loadLayoutFormsFor(open.map(c => c.id), true)]);
         if (currentProjectNumber !== pn || currentCastingInventoryLoadedFor !== pn) return;
         for (const c of open) {
             if (!bases.has(c.id)) continue;                          // its list could not be read
@@ -7818,7 +8212,7 @@ async function deriveLayoutBaseMilestones() {
             if (!r) continue;
             const key = CL_PRINT_PREFIX + c.id, rec = recs.get(key) || null;
             const asPrinted = rec && typeof rec.fp === 'string' ? rec.fp : '';
-            const now = layoutBaseFingerprint(c.id, bases.get(c.id));
+            const now = layoutBaseFingerprint(c.id, bases.get(c.id), cfgs.get(c.id) || null);
             if (r.status === MS.GREEN && now !== asPrinted) {
                 // Told once for these sizes: a green that came AFTER the telling was set by a person and stays. A green from
                 // before it means our orange never reached the database (connection lost): it is told again.
@@ -8799,6 +9193,7 @@ async function flushPendingSaves() {
         if (row) saveInventoryItem(itemId, row.getAttribute('data-casting-id'));
     }
     for (const pid of [...optPhaseNoteTimers.keys()]) saveOptPhaseNote(pid);
+    for (const cid of [...optCastDescPending.keys()]) saveOptCastingDesc(cid);
     if (savesInFlight.size) await Promise.allSettled([...savesInFlight]);
 }
 async function runLiveReload() {
@@ -11398,6 +11793,8 @@ function wireEvents() {
         const inp = e.target.closest('input[data-action="staged-hours"]');
         if (inp && inp.dataset.past) { const cur = currentStagingDescriptions.get(`${inp.dataset.castingNumber}|${inp.dataset.department}|${inp.dataset.day}`); inp.value = cur && cur.hours != null ? String(cur.hours) : ''; showToast('That day already happened on the Plant Scheduler — its hours are locked. Only today and later days can be changed.', 'error'); return; }
         if (inp) { scheduleOptHoursSave(inp.dataset.castingNumber, inp.dataset.department, parseInt(inp.dataset.day, 10), inp.value); return; }
+        const cdesc = e.target.closest('input[data-action="casting-desc"]');
+        if (cdesc) { scheduleOptCastingDesc(cdesc.dataset.castingId, cdesc.value); return; }
         const bud = e.target.closest('input[data-action="casting-budget"]');
         if (bud) handleCastingBudget(bud.dataset.castingId, bud.value);
     });
@@ -11520,9 +11917,13 @@ function wireEvents() {
             handleRenamePhase(card.dataset.castingId, card.dataset.phaseId, e.target.value);
         }
     });
+    optColumns.addEventListener('focusout', (e) => {
+        if (e.target.matches?.('input[data-action="casting-desc"]')) saveOptCastingDesc(e.target.dataset.castingId);   // saved on leaving the box
+    });
     optColumns.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter') return;
         const input = e.target;
+        if (input.matches('input[data-action="casting-desc"]')) { e.preventDefault(); input.blur(); return; }
         if (input.matches('input[data-action="rename"]')) {
             e.preventDefault();
             input.blur(); // triggers change → handleRenamePhase
@@ -11616,10 +12017,18 @@ function wireEvents() {
             }
         });
         stgColumns.addEventListener('input', (e) => {
+            const cdesc = e.target.closest('input[data-action="casting-desc"]');   // the casting's description (same value as on the inventory + Optimizer cards)
+            if (cdesc) { scheduleOptCastingDesc(cdesc.dataset.castingId, cdesc.value); return; }
             const ta = e.target.closest('textarea[data-action="grid-desc"]');
             if (!ta) return;
             autoGrowTextarea(ta);
             scheduleStagingGridSave(ta.dataset.castingNumber, ta.dataset.department, parseInt(ta.dataset.day, 10), ta.value);
+        });
+        stgColumns.addEventListener('focusout', (e) => {
+            if (e.target.matches?.('input[data-action="casting-desc"]')) saveOptCastingDesc(e.target.dataset.castingId);   // saved on leaving the box
+        });
+        stgColumns.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && e.target.matches?.('input[data-action="casting-desc"]')) { e.preventDefault(); e.target.blur(); }
         });
         stgColumns.addEventListener('change', (e) => {
             const task = e.target.closest('select[data-action="grid-task"]');
@@ -17061,7 +17470,7 @@ function buildOptPrintPage(casting, phases, projectNumber, projectName) {
 
     const stagedCells = optScheduler ? optStagedCells(String(num)).filter(c => c.hours != null || c.taskName) : [];
     if (stagedCells.some(c => Number(c.hours) > 0)) {
-        phases = stagedCells.map(c => ({ phase_name: `${c.department} · Day ${c.day}${c.taskName ? ' · ' + c.taskName.toLowerCase() : ''}`, hours: Number(c.hours) || 0, description: c.description }));
+        phases = stagedCells.map(c => ({ phase_name: `${c.department} · Day ${c.day}${c.taskName ? ' · ' + taskLabel(c.taskName) : ''}`, hours: Number(c.hours) || 0, description: c.description }));
     }
     const total = phases.reduce((s, p) => s + (typeof p.hours === 'number' ? p.hours : 0), 0);
 

@@ -13,6 +13,9 @@
  * A line ticked REMAKE (a remake on a job already drawn or shipped) carries its own kick-off and need-by dates, typed on
  * the line, so its day counts are about the remake and not about the job's first kick-off.
  *
+ * On top of the list sits the WEEK BOARD (user 2026-12-09): one row per drafter, Monday to Friday across, and in each day
+ * the submittals that person draws that day (picked from a dropdown; stored per person and week, see the service).
+ *
  * Which jobs show: the ones brought over from the sheet (or added by hand) and every job created in the portal after
  * the tracker's start moment (see services/submittal-tracker-service.js).
  *
@@ -21,8 +24,9 @@
 
 import { loadAllProjects } from '../../services/projects-service.js';
 import {
-    loadSubmittals, saveSubmittal, deleteSubmittal, setSubmittalSince, submittalKey, nextExtraKey
-} from '../../services/submittal-tracker-service.js?v=20261207-5';
+    loadSubmittals, saveSubmittal, deleteSubmittal, setSubmittalSince, submittalKey, nextExtraKey,
+    loadCadWeeks, saveCadWeek, cadWeekKey, CAD_WEEK_DAYS
+} from '../../services/submittal-tracker-service.js?v=20261209-1';
 import { logger } from '../../utils/logger.js';
 
 let deps = { openProject: () => {}, showToast: () => {} };
@@ -243,6 +247,151 @@ export function renderSubmittals() {
     const empty = $('pp-sub-empty');
     if (empty) { empty.hidden = rows.length > 0; empty.textContent = all.length ? 'No submittal matches the search or the filters.' : 'No submittals yet. New jobs created in the portal show here by themselves; use "+ Add a job" for an existing one.'; }
     fitNotes(body);
+    renderWeek();
+}
+
+// ---- the week board (user 2026-12-09): who draws which job on which day -----------------------------------------
+const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const WEEK_HIDE_KEY = 'pp-sub-week-hidden';
+const isoOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+/** The Monday of the working week a day belongs to; a Saturday or Sunday belongs to the week about to start. */
+function mondayOf(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); const wd = x.getDay(); x.setDate(x.getDate() + (wd === 0 ? 1 : wd === 6 ? 2 : 1 - wd)); return x; }
+let weeks = [];                                   // every stored person-week
+let weekStart = isoOf(mondayOf(new Date()));      // the Monday on screen
+let weekHidden = (() => { try { return localStorage.getItem(WEEK_HIDE_KEY) === '1'; } catch { return false; } })();
+const weekSaveChain = new Map();                  // row key -> its last save, so two quick picks reach the database in order
+
+function weekRowOf(person, create) {
+    const key = cadWeekKey(weekStart, person);
+    let w = weeks.find(x => x.key === key);
+    if (!w && create) { w = { key, week: weekStart, person, days: Object.fromEntries(CAD_WEEK_DAYS.map(d => [d, []])) }; weeks.push(w); }
+    return w || null;
+}
+/** What a picked key stands for: the tracker line when there is one, else the job itself. */
+function pickInfo(key) {
+    const e = entries.find(x => x.key === key && !x.removed) || null;
+    const rest = String(key).slice('submittal:'.length), hash = rest.lastIndexOf('#');
+    const number = e ? e.project_number : (hash > 0 ? rest.slice(0, hash) : rest);
+    const p = projects.find(x => String(x.project_number || '').trim() === number) || null;
+    return { number, name: p ? String(p.project_name || '') : '', label: e ? e.label : '', remake: !!(e && e.remake), status: e ? statusOf(e) : null };
+}
+/** The rows of the board: every drafter named on the tracker, and anyone who already has a job picked this week. */
+function weekPeople(all) {
+    const names = new Map();
+    for (const r of all) { const n = drafterOf(r.e); if (n && !names.has(n.toLowerCase())) names.set(n.toLowerCase(), n); }
+    for (const w of weeks) {
+        if (w.week !== weekStart || !CAD_WEEK_DAYS.some(d => w.days[d].length)) continue;
+        if (!names.has(w.person.toLowerCase())) names.set(w.person.toLowerCase(), w.person);
+    }
+    let list = [...names.values()].sort((a, b) => a.localeCompare(b));
+    if (drafterFilter && drafterFilter !== NO_DRAFTER) list = list.filter(n => n.toLowerCase() === drafterFilter.toLowerCase());
+    return list;
+}
+/** The dropdown of one person: their own submittals first, then the other lines, then active jobs not on the tracker. */
+function weekOptionsHtml(person, all) {
+    const mine = [], others = [];
+    for (const r of all) {
+        const text = `${r.e.project_number} · ${(r.p && r.p.project_name) || ''}${r.e.label ? ' — ' + r.e.label : ''}${r.e.remake ? ' (remake)' : ''}`;
+        (drafterOf(r.e).toLowerCase() === person.toLowerCase() ? mine : others).push([r.e.key, text]);
+    }
+    const on = new Set(all.filter(r => !r.e.extra).map(r => r.e.project_number));
+    const active = projects.filter(p => { const n = String(p.project_number || '').trim(); return n && !on.has(n) && !/shipped|closed/i.test(String(p.status || '')); })
+        .map(p => [submittalKey(p.project_number), `${String(p.project_number).trim()} · ${p.project_name || ''}`]);
+    const group = (label, list) => list.length
+        ? `<optgroup label="${esc(label)}">${list.sort((a, b) => a[1].localeCompare(b[1], undefined, { numeric: true })).map(([k, t]) => `<option value="${esc(k)}">${esc(t)}</option>`).join('')}</optgroup>` : '';
+    return group(`${person}'s submittals`, mine) + group('Other submittals on the tracker', others) + group('Active jobs not on the tracker', active);
+}
+
+function renderWeek() {
+    const box = $('pp-sub-week');
+    if (!box) return;
+    if (!loaded) { box.innerHTML = ''; return; }
+    const all = allRows();
+    const mon = dateOfIso(weekStart), fri = new Date(mon); fri.setDate(mon.getDate() + 4);
+    const thisMon = isoOf(mondayOf(new Date()));
+    const diff = Math.round((mon.getTime() - dateOfIso(thisMon).getTime()) / (7 * 86400000));
+    const rel = diff === 0 ? 'this week' : diff === 1 ? 'next week' : diff === -1 ? 'last week' : diff > 0 ? `in ${diff} weeks` : `${-diff} weeks ago`;
+    const range = `${MONTHS[mon.getMonth()]} ${mon.getDate()} – ${mon.getMonth() === fri.getMonth() ? '' : MONTHS[fri.getMonth()] + ' '}${fri.getDate()}, ${fri.getFullYear()}`;
+    let html = `<div class="pp-sub-wk-head">
+        <span class="pp-sub-wk-title">DRAFTING WEEK</span>
+        <button type="button" class="pp-sub-wk-btn" data-wk-nav="-1" title="The week before" aria-label="The week before">&#9664;</button>
+        <span class="pp-sub-wk-range">${esc(range)}</span>
+        <button type="button" class="pp-sub-wk-btn" data-wk-nav="1" title="The week after" aria-label="The week after">&#9654;</button>
+        <span class="pp-sub-wk-rel${diff === 0 ? ' pp-sub-wk-rel-now' : ''}">${esc(rel)}</span>
+        ${diff === 0 ? '' : '<button type="button" class="pp-sub-wk-btn pp-sub-wk-btn-text" data-wk-nav="0">Back to this week</button>'}
+        <span class="pp-sub-wk-tip">${weekHidden ? '' : 'Pick what each drafter draws each day. "+ all week" fills Monday to Friday in one go.'}</span>
+        <button type="button" class="pp-sub-wk-btn pp-sub-wk-btn-text" data-wk-toggle aria-expanded="${weekHidden ? 'false' : 'true'}">${weekHidden ? 'Show the week' : 'Hide'}</button>
+    </div>`;
+    if (!weekHidden) {
+        const people = weekPeople(all);
+        const todayIso = isoOf(today());
+        const dayIso = CAD_WEEK_DAYS.map((_, i) => { const d = new Date(mon); d.setDate(mon.getDate() + i); return d; });
+        if (!people.length) {
+            html += `<div class="pp-sub-wk-empty">${drafterFilter === NO_DRAFTER ? 'Pick a drafter (or All drafters) to see the week.' : 'Nobody to plan yet: type a drafter on a submittal line below and that person gets a row here.'}</div>`;
+        } else {
+            html += '<table class="pp-sub-wk-table"><thead><tr><th class="pp-sub-wk-who-h">Drafter</th>'
+                + dayIso.map((d, i) => `<th class="${isoOf(d) === todayIso ? 'pp-sub-wk-today' : ''}">${DAY_NAMES[i]} <span>${d.getMonth() + 1}/${d.getDate()}</span>${isoOf(d) === todayIso ? ' <em>today</em>' : ''}</th>`).join('')
+                + '</tr></thead><tbody>';
+            for (const person of people) {
+                const w = weekRowOf(person, false);
+                const opts = weekOptionsHtml(person, all);
+                const picker = (first) => `<select class="pp-sub-wk-add" data-wk-add aria-label="${esc(first)}"><option value="">${esc(first)}</option>${opts}</select>`;
+                html += `<tr><td class="pp-sub-wk-who" data-wk-person="${esc(person)}" data-wk-day="all"><div>${esc(person)}</div>${picker('+ all week')}</td>`;
+                CAD_WEEK_DAYS.forEach((day, i) => {
+                    const picks = w ? w.days[day] : [];
+                    html += `<td class="${isoOf(dayIso[i]) === todayIso ? 'pp-sub-wk-today' : ''}" data-wk-person="${esc(person)}" data-wk-day="${day}">`
+                        + picks.map(key => {
+                            const info = pickInfo(key);
+                            const tip = `${info.number} · ${info.name || 'not in the portal any more'}${info.label ? ' — ' + info.label : ''}${info.remake ? ' (remake)' : ''}\n${info.status ? 'Status: ' + info.status : 'Not on the tracker'}`;
+                            return `<span class="pp-sub-wk-chip pp-sub-wk-st-${info.status ? STATUS_CLASS[info.status] : 'none'}" title="${esc(tip)}"><span class="pp-sub-wk-chip-t"><b>${esc(info.number)}</b> ${esc(info.name)}${info.label ? ' <i>' + esc(info.label) + '</i>' : ''}</span><button type="button" class="pp-sub-wk-x" data-wk-del="${esc(key)}" title="Take it off ${DAY_NAMES[i]}" aria-label="Take ${esc(info.number)} off ${DAY_NAMES[i]}">&times;</button></span>`;
+                        }).join('')
+                        + picker('+ job') + '</td>';
+                });
+                html += '</tr>';
+            }
+            html += '</tbody></table>';
+        }
+    }
+    box.innerHTML = html;
+    fitWrap();
+}
+/** The list keeps its own scroller (its header row stays in view): give it whatever height is left under the week board. */
+function fitWrap() {
+    const view = $('pp-submittals-view');
+    const wrap = view && !view.hidden ? view.querySelector('.pp-sub-wrap') : null;
+    if (!wrap) return;
+    const top = Math.round(wrap.getBoundingClientRect().top + window.scrollY);
+    wrap.style.maxHeight = `max(340px, calc(100vh - ${top + 16}px))`;
+}
+
+function weekGo(step) {
+    if (step === 0) weekStart = isoOf(mondayOf(new Date()));
+    else { const d = dateOfIso(weekStart); d.setDate(d.getDate() + 7 * step); weekStart = isoOf(d); }
+    renderWeek();
+}
+function saveWeek(w) {
+    const snap = { key: w.key, week: w.week, person: w.person, days: Object.fromEntries(CAD_WEEK_DAYS.map(d => [d, [...w.days[d]]])) };
+    const p = (weekSaveChain.get(w.key) || Promise.resolve()).then(() => saveCadWeek(snap))
+        .catch(err => { logger.error('[submittals] week save failed', err); deps.showToast('Could not save the week: ' + (err.message || err), 'error', 6000); });
+    weekSaveChain.set(w.key, p);
+    savesInFlight.add(p);
+    p.finally(() => { savesInFlight.delete(p); if (weekSaveChain.get(w.key) === p) weekSaveChain.delete(w.key); });
+    return p;
+}
+function weekAdd(person, day, key) {
+    const w = weekRowOf(person, true);
+    let changed = false;
+    for (const d of (day === 'all' ? CAD_WEEK_DAYS : [day])) { if (w.days[d] && !w.days[d].includes(key)) { w.days[d].push(key); changed = true; } }
+    renderWeek();
+    if (changed) saveWeek(w);
+}
+function weekRemove(person, day, key) {
+    const w = weekRowOf(person, false);
+    if (!w || !w.days[day] || !w.days[day].includes(key)) return;
+    w.days[day] = w.days[day].filter(k => k !== key);
+    renderWeek();
+    saveWeek(w);
 }
 
 function refreshRowCalc(tr, row) {
@@ -257,8 +406,8 @@ export async function loadAndRenderSubmittals() {
     const body = $('pp-sub-body');
     if (body && !loaded) body.innerHTML = `<tr><td colspan="${COLS.length + 1}" class="pp-sub-loading">Loading the submittals…</td></tr>`;
     try {
-        const [p, s] = await Promise.all([loadAllProjects(), loadSubmittals()]);
-        projects = p; entries = s.entries; since = s.since;
+        const [p, s, w] = await Promise.all([loadAllProjects(), loadSubmittals(), loadCadWeeks()]);
+        projects = p; entries = s.entries; since = s.since; weeks = w;
         loaded = true;
         // first opening ever: from now on, every job created in the portal joins the tracker by itself
         if (!since) { since = new Date().toISOString(); setSubmittalSince(since).catch(err => logger.warn('[submittals] could not save the start moment', err)); }
@@ -313,6 +462,7 @@ export function initSubmittalTracker(d) {
     if (!view || view.dataset.wired) return;
     view.dataset.wired = '1';
     window.addEventListener('pagehide', () => { flushSubmittalSaves(); });   // closing the page: the last typed note still saves
+    window.addEventListener('resize', fitWrap);
 
     view.addEventListener('input', (ev) => {
         const t = ev.target;
@@ -332,6 +482,12 @@ export function initSubmittalTracker(d) {
         if (t.id === 'pp-sub-drafter') { drafterFilter = t.value; renderSubmittals(); return; }
         if (t.id === 'pp-sub-status') { statusFilter = t.value; renderSubmittals(); return; }
         if (t.id === 'pp-sub-add') { if (t.value) addJob(t.value); return; }
+        if (t.dataset && t.dataset.wkAdd !== undefined) {           // week board: a job picked for a day (or for the whole week)
+            const cell = t.closest('[data-wk-person]');
+            if (cell && t.value) weekAdd(cell.dataset.wkPerson, cell.dataset.wkDay, t.value);
+            return;
+        }
+        if (t.dataset && t.dataset.subField === 'drafter') { renderWeek(); return; }   // a new drafter name gets its row on the week board
         if (t.dataset && t.dataset.subRev !== undefined) {          // Revisions? Yes / No
             const row = t.closest('tr[data-sub-key]');
             const en = entryOfKey(row.dataset.subKey, row.dataset.subNum);
@@ -353,6 +509,11 @@ export function initSubmittalTracker(d) {
     view.addEventListener('click', async (ev) => {
         const open = ev.target.closest('[data-sub-open]');
         if (open) { if (ev.ctrlKey || ev.metaKey || ev.shiftKey) return; ev.preventDefault(); await flushSubmittalSaves(); deps.openProject(open.dataset.subOpen); return; }
+        const nav = ev.target.closest('[data-wk-nav]');
+        if (nav) { weekGo(Number(nav.dataset.wkNav)); return; }
+        if (ev.target.closest('[data-wk-toggle]')) { weekHidden = !weekHidden; try { localStorage.setItem(WEEK_HIDE_KEY, weekHidden ? '1' : '0'); } catch { /* private mode */ } renderWeek(); return; }
+        const del = ev.target.closest('[data-wk-del]');
+        if (del) { const cell = del.closest('[data-wk-person]'); if (cell) weekRemove(cell.dataset.wkPerson, cell.dataset.wkDay, del.dataset.wkDel); return; }
         const th = ev.target.closest('th[data-sub-sort]');
         if (th) { const col = th.dataset.subSort; sort = { col, dir: sort.col === col && sort.dir === 'asc' ? 'desc' : 'asc' }; renderSubmittals(); return; }
         const tr = ev.target.closest('tr[data-sub-key]');

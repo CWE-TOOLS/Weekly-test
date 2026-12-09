@@ -82,9 +82,9 @@ export const TRACKING_ITEMS = [
   'Labels',
   'Final Tracking',
   'Batching Sheets',
-  'Casting Layout',
   'Shop Folder Cover',
   'Mitti QC Template',
+  'Casting Layout',          // Engineering's column since 2026-12-08 (was between Batching Sheets and Shop Folder Cover)
   'Inflow Sales Ticket',
   '3D Drawings/Parts List',
   'Toolpath Program',

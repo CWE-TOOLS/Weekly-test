@@ -37,7 +37,7 @@ export const DEPT_KEYS = DEPARTMENTS.map(d => d.key);
 /**
  * Task code -> the teams that may do it (first = default). The user's list (2026-10-20), nothing else is allowed:
  *   CNC = CNC · Parts = PARTS, PARTS/FO · FO = FO · Cast = CAST · DM = DM · F = G/F, GOF, WASH, ACID, TU
- *   Seal = SEAL, TU, PAINT · Crate = BUILD, LOAD, RACK · Spec = AZEK, STRIP, TU, RACK, DRY/RACK, DRILL, LOAD, BUILD, CLEAN RUBBER, PAN, REBAR (2026-12-03)
+ *   Seal = SEAL, TU, PAINT · Crate = BUILD, LOAD, RACK · Spec = AZEK, STRIP, TU, RACK, DRY/RACK, DRILL, LOAD, BUILD, CLEAN RUBBER, PAN, REBAR (2026-12-03), TRANSPORT C (2026-12-08)
  *   Ship = SHIP (confirmed 2026-10-20)
  */
 export const TASKS = {
@@ -65,6 +65,7 @@ export const TASKS = {
     'CLEAN RUBBER': ['Spec'],
     PAN:        ['Spec'],
     REBAR:      ['Spec'],          // user 2026-12-03
+    'TRANSPORT C': ['Spec'],       // user 2026-12-08
     SHIP:       ['Ship']
 };
 export const TASK_CODES = Object.keys(TASKS);
@@ -103,6 +104,14 @@ export function teamOfDepartment(name) {
 /** The Staging tab's department name for each team (used when a team has no staging department yet). */
 export const STAGING_NAME_OF_TEAM = { CNC: 'CNC', Parts: 'Parts', FO: 'Form Out', Cast: 'Cast', DM: 'Demold', F: 'Finish', Seal: 'Seal', Crate: 'Crating', Spec: 'Special', Ship: 'Ship' };
 /** The tasks a staging department may carry (by its team); [] for departments outside the plant teams. */
+/** How a task word is written on the portal: small letters, except a word the user wants written another way
+ *  (2026-12-08: "transport C" with a capital C). The stored word stays in capitals (TRANSPORT C). */
+const TASK_LABELS = { 'TRANSPORT C': 'transport C' };
+export function taskLabel(code) {
+    const s = String(code == null ? '' : code).trim();
+    return TASK_LABELS[s.toUpperCase()] || s.toLowerCase();
+}
+
 export function tasksForDepartment(name) {
     const team = teamOfDepartment(name);
     return team ? tasksForDept(team) : [];

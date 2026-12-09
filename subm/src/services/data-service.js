@@ -91,7 +91,10 @@ async function fetchWithTimeout(promise, timeoutMs, source) {
  * // Fetch without emitting events
  * const tasks = await fetchAllTasks(false);
  */
-export async function fetchAllTasks(suppressEvents = false) {
+export async function fetchAllTasks(suppressEvents = false, opts = undefined) {
+    // opts (2026-12-08): { force: true } = the Refresh Data button — read the schedule itself, no saved copy of any age;
+    // { skipLocal: true } = another screen pressed it — skip only this browser's short-lived copy.
+    const sheetOpts = opts && (opts.force === true || opts.skipLocal === true) ? { force: opts.force === true, skipLocal: opts.skipLocal === true } : undefined;
     debug.log('[Startup] Starting fetchAllTasks');
     debug.time('[Startup] fetchAllTasks');
 
@@ -111,7 +114,7 @@ export async function fetchAllTasks(suppressEvents = false) {
         debug.time('[Startup] Supabase task descriptions fetch');
 
         const [sheetsTasks, manualTasks, taskDescriptions, projects] = await Promise.all([
-            fetchWithTimeout(fetchSheetsTasks(), 45000, 'Google Sheets'),
+            fetchWithTimeout(fetchSheetsTasks(sheetOpts), 45000, 'Google Sheets'),
             fetchWithTimeout(loadManualTasks(), 15000, 'Supabase'),
             fetchWithTimeout(fetchTaskDescriptions(), 15000, 'Supabase task descriptions'),
             fetchWithTimeout(loadAllProjects(), 15000, 'Supabase projects')
