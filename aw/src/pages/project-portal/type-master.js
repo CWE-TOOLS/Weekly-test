@@ -413,7 +413,7 @@ function weightHtml(e) {
     const w = weightOf(e);
     if (!w) return `<span class="pp-tm-wt pp-tm-wt-none" data-tm-wt title="${esc(weightTip(null))}">&mdash;</span>`;
     const qty = parseInt(e.qty, 10) || 0;
-    return `<span class="pp-tm-wt${w.borrowed ? ' pp-tm-wt-lent' : ''}" data-tm-wt title="${esc(weightTip(w, qty > 0 ? qty : null, w.borrowed))}">${fmtLb(w.each)}</span>`;
+    return `<span class="pp-tm-wt${w.borrowed ? ' pp-tm-wt-lent' : ''}" data-tm-wt title="${esc(weightTip(w, qty > 0 ? qty : null, w.borrowed))}">${fmtLb(w.each)}<span class="pp-wt-unit">&nbsp;lb</span></span>`;
 }
 /** The whole list: each type's weight x its Qty. With no list yet, the casting rows added up instead. */
 function weightSumHtml(list) {

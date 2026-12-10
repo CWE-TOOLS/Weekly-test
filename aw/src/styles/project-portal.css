@@ -1332,6 +1332,10 @@ body.pp-inv-dragging, body.pp-inv-dragging * { user-select: none !important; -we
 .pp-tm-wt.pp-tm-wt-none { background: #f1f5f9; color: #94a3b8; font-weight: 500; }
 .pp-tm-wtsum { padding: 1px 8px; border-radius: 9999px; font-size: 11px; font-weight: 700; background: #e2e8f0; color: #0f172a; white-space: nowrap; cursor: help; }
 .pp-tm-wtsum.pp-tm-wtsum-warn { background: #fef3c7; color: #b45309; }
+.pp-wt-unit { font-size: 0.85em; font-weight: 500; opacity: 0.75; }
+.pp-ship-member-wt { color: #0f172a; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; cursor: help; }
+.pp-ship-member-wt-each { color: #64748b; font-weight: 500; }
+.pp-ship-member-wt-none { color: #94a3b8; font-weight: 500; }
 .pp-ship-wt { color: #0f172a; font-weight: 700; cursor: help; }
 .pp-ship-wt-warn { color: #b45309; }
 .pp-ship-wt-none { color: #94a3b8; font-weight: 500; font-style: italic; }
@@ -5934,7 +5938,7 @@ body.pp-printing .pp-tab-panel[data-panel="batch-tickets"] { display: none !impo
     background: #eff6ff;
 }
 .pp-ship-crate-member-qty {
-    grid-template-columns: 100px 60px 1fr 1fr;
+    grid-template-columns: 100px 60px 1fr 170px 1fr;   /* + approx. weight per line (2026-12-10) */
 }
 .pp-ship-member-qty {
     font-weight: 700;
@@ -6061,7 +6065,7 @@ body.pp-printing .pp-tab-panel[data-panel="batch-tickets"] { display: none !impo
 }
 .pp-ship-crate-member {
     display: grid;
-    grid-template-columns: 100px 80px 1fr 1fr 24px;
+    grid-template-columns: 100px 80px 1fr 170px 1fr 24px;   /* + approx. weight per line (2026-12-10) */
     gap: 6px;
     align-items: center;
     padding: 3px 4px;

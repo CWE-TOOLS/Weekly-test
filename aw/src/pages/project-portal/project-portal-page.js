@@ -2850,7 +2850,7 @@ function invWeight(item, colorLogId = item?.color_log_id) {
 function invWeightCellHtml(item) {
     const w = invWeight(item);
     if (!w) return `<span class="pp-inv-input pp-inv-wt-cell pp-inv-wt-none" data-wt-cell title="${escapeAttr(weightTip(null))}">&mdash;</span>`;
-    return `<span class="pp-inv-input pp-inv-wt-cell${w.borrowed ? ' pp-inv-wt-lent' : ''}" data-wt-cell title="${escapeAttr(weightTip(w, invUnits(item), w.borrowed))}">${escapeHtml(fmtLb(w.each))}</span>`;
+    return `<span class="pp-inv-input pp-inv-wt-cell${w.borrowed ? ' pp-inv-wt-lent' : ''}" data-wt-cell title="${escapeAttr(weightTip(w, invUnits(item), w.borrowed))}">${escapeHtml(fmtLb(w.each))}<span class="pp-wt-unit">&nbsp;lb</span></span>`;
 }
 /** The title-block bubble: the casting's approx. weight, flagged while some rows have no Cu Ft yet. */
 function castingWeightPillHtml(items) {
@@ -2875,6 +2875,17 @@ function componentWeight(comp) {
     for (const r of rows) { const w = invWeight(r, comp.color_log_id || r.color_log_id); if (w) return w.each; }
     const lent = typeMasterCuFt(comp.type);
     return lent ? pieceWeight(lent.value, logFor(currentColorLogs, comp.color_log_id))?.each ?? null : null;
+}
+/** One line of an opened crate: the weight of its panels ("95 lb (47.5 each)"), or a dash while no Cu Ft is known. */
+function shipLineWeightHtml(comps) {
+    const each = comps.map(componentWeight), known = each.filter(w => w != null);
+    if (!known.length) return `<span class="pp-ship-member-wt pp-ship-member-wt-none" title="No Cu Ft is known for this type yet (Casting Inventory or master list), so its weight cannot be worked out.">&mdash;</span>`;
+    const total = known.reduce((a, b) => a + b, 0), missing = each.length - known.length;
+    const same = known.every(w => w === known[0]);
+    const tip = (comps.length > 1 ? (same ? `${known.length} x ${fmtLb(known[0])} lb = ${fmtLb(total)} lb.` : `${known.length} panels added up: ${fmtLb(total)} lb.`) : `${fmtLb(total)} lb.`)
+        + ' Approx. weight: Cu Ft x the weight of a cubic foot of the mix. Concrete only.'
+        + (missing ? ` ${missing} panel${missing === 1 ? ' has' : 's have'} no Cu Ft yet and ${missing === 1 ? 'is' : 'are'} not counted.` : '');
+    return `<span class="pp-ship-member-wt" title="${escapeAttr(tip)}">${escapeHtml(fmtLb(total))} lb${comps.length > 1 && same ? ` <span class="pp-ship-member-wt-each">(${escapeHtml(fmtLb(known[0]))} each)</span>` : ''}${missing ? ' <span class="pp-ship-wt-warn">+ ' + missing + ' ?</span>' : ''}</span>`;
 }
 /** " · approx 7,920 lb" for a crate or a truck ('' when it holds nothing). */
 function shipWeightHtml(members) {
@@ -15688,6 +15699,7 @@ function renderCrateCard(crate, members, truckNums = []) {
                     <span class="pp-ship-member-panel">${escapeHtml(comp.panel_id || '—')}</span>
                     <span class="pp-ship-member-meta">${escapeHtml(casting.casting_number ? `Cast ${casting.casting_number}` : '')}</span>
                     <span class="pp-ship-member-meta">${escapeHtml([comp.width, comp.length].filter(Boolean).join(' × '))}</span>
+                    ${shipLineWeightHtml([comp])}
                     <span class="pp-ship-member-meta">${escapeHtml(resolveComponentColorName(comp))}</span>
                     <button type="button" class="pp-ship-member-remove" data-action="ship-unassign" data-component-id="${escapeAttr(comp.id)}" title="Remove from this crate">×</button>
                 </div>
@@ -15748,9 +15760,10 @@ function renderCrateQtyRollup(members) {
         const colorName = resolveComponentColorName(comp);
         const key = [comp.type || '', comp.width || '', comp.length || '', colorName, comp.sealer || ''].join('||');
         if (!buckets.has(key)) {
-            buckets.set(key, { type: comp.type || '', width: comp.width || '', length: comp.length || '', color: colorName, count: 0 });
+            buckets.set(key, { type: comp.type || '', width: comp.width || '', length: comp.length || '', color: colorName, count: 0, comps: [] });
         }
         buckets.get(key).count++;
+        buckets.get(key).comps.push(comp);
     }
     // Sort by type then dimensions for stable display.
     const rows = [...buckets.values()].sort((a, b) =>
@@ -15763,6 +15776,7 @@ function renderCrateQtyRollup(members) {
             <span class="pp-ship-member-panel">${escapeHtml(r.type || '—')}</span>
             <span class="pp-ship-member-qty">× ${r.count}</span>
             <span class="pp-ship-member-meta">${escapeHtml([r.width, r.length].filter(Boolean).join(' × '))}</span>
+            ${shipLineWeightHtml(r.comps)}
             <span class="pp-ship-member-meta">${escapeHtml(r.color || '')}</span>
         </div>
     `).join('');
