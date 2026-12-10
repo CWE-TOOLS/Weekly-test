@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<script>
+(function () {
+  window.__TYPE_MASTER_PREFIX = 'type_master_clay_test:';   // test-page master lists never become a real job's list
+  window.__LAYOUT_FORMS_PREFIX = 'layout_forms_test:';       // base switches / added bases never become a real casting's
+  window.__LAYOUT_DAYS_PREFIX = 'layout_days_clay_test:';    // cast-day splits never become a real casting's split
+  window.__LAYOUT_PRINT_PREFIX = 'layout_print_clay_test:';  // layout print records never become a real casting's record
+  window.__FINISHING_PRODUCTS_KEY = 'finishing_products_test';
+  // No refresh signal leaves this page: a live portal must never reload or show "updated by someone else"
+  // because of something tried here. (Signals coming IN still work.)
+  try {
+    var realWsSend = window.WebSocket.prototype.send;
+    window.WebSocket.prototype.send = function (data) {
+      if (/supabase\.co/i.test(String(this.url || '')) && (typeof data !== 'string' || /"event"\s*:\s*"broadcast"|,\s*"broadcast"\s*,\s*\{/.test(data))) { console.info('[test page] refresh signal not sent'); return; }
+      return realWsSend.apply(this, arguments);
+    };
+  } catch (e) {}
+  // A plant_schedule_settings write passes only when EVERY key it touches is a test-only key.
+  function testKeyOnly(url, method, body) {
+    var isTest = function (k) { return /^[a-z_]+_test(:|$)/.test(String(k === undefined || k === null ? '' : k)); };
+    var u = url; try { u = decodeURIComponent(url); } catch (e) {}
+    var m = u.match(/[?&]key=(eq|like)\.([^&]*)/);
+    if (m && !isTest(m[2])) return false;
+    if ((method === 'DELETE' || method === 'PATCH') && !m) return false;
+    if (body) {
+      try {
+        var j = JSON.parse(body); var rows = Array.isArray(j) ? j : [j];
+        for (var i = 0; i < rows.length; i++) {
+          if (!rows[i] || typeof rows[i] !== 'object') return false;
+          if (rows[i].key !== undefined && !isTest(rows[i].key)) return false;
+          if (method === 'POST' && rows[i].key === undefined) return false;
+        }
+      } catch (e) { return false; }
+    } else if (method === 'POST') return false;
+    return true;
+  }
+  // ---- this page only: the real list shown until a test copy exists; dragged forms kept in the browser tab ----
+  var CLAY_FALLBACK = { 'type_master_clay_test:': 'type_master:', 'layout_days_clay_test:': 'layout_days:', 'layout_print_clay_test:': 'layout_print:' };
+  function clayJson(obj, status) { return new Response(obj === null ? null : JSON.stringify(obj), { status: status || 200, headers: { 'Content-Type': 'application/json' } }); }
+  function clayHdr(input, init, name) { try { return new Headers((init && init.headers) || (input && input.headers) || {}).get(name) || ''; } catch (e) { return ''; } }
+  function clayReadHeaders(input, init) {
+    var out = { Accept: 'application/json' };
+    ['apikey', 'Authorization'].forEach(function (n) { var v = clayHdr(input, init, n); if (v) out[n] = v; });
+    return out;
+  }
+  function clayPosGet(id) { try { var s = sessionStorage.getItem('clayPos:' + id); return s ? JSON.parse(s) : null; } catch (e) { return null; } }
+  function clayPosSet(id, rows) { try { sessionStorage.setItem('clayPos:' + id, JSON.stringify(rows)); } catch (e) {} }
+  function clayPosSeed(id, url, input, init) {     // the casting's real saved spots, read once per browser tab
+    var have = clayPosGet(id);
+    if (have) return Promise.resolve(have);
+    return realFetch(url.split('/rest/v1/')[0] + '/rest/v1/casting_layout_positions?select=*&casting_id=eq.' + encodeURIComponent(id), { method: 'GET', headers: clayReadHeaders(input, init) })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (rows) { rows = Array.isArray(rows) ? rows : []; clayPosSet(id, rows); return rows; });
+  }
+  // ---- classroom tasks: this browser tab only (sessionStorage), seeded once from the job's real tasks ----
+  function crGet(pn) { try { var s = sessionStorage.getItem('crTasks:' + pn); return s ? JSON.parse(s) : null; } catch (e) { return null; } }
+  function crSet(pn, rows) { try { sessionStorage.setItem('crTasks:' + pn, JSON.stringify(rows)); } catch (e) {} }
+  function crSeed(pn, url, input, init) {
+    var have = crGet(pn);
+    if (have) return Promise.resolve(have);
+    return realFetch(url.split('/rest/v1/')[0] + '/rest/v1/project_classroom_tasks?select=*&project_number=eq.' + encodeURIComponent(pn), { method: 'GET', headers: clayReadHeaders(input, init) })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (rows) { rows = Array.isArray(rows) ? rows : []; crSet(pn, rows); return rows; });
+  }
+  function crFind(id) {       // -> { pn, rows, i } of a task in any job this tab has opened
+    try {
+      for (var k = 0; k < sessionStorage.length; k++) {
+        var key = sessionStorage.key(k);
+        if (!key || key.indexOf('crTasks:') !== 0) continue;
+        var rows = JSON.parse(sessionStorage.getItem(key) || '[]');
+        for (var i = 0; i < rows.length; i++) if (rows[i] && String(rows[i].id) === String(id)) return { pn: key.slice(8), rows: rows, i: i };
+      }
+    } catch (e) {}
+    return null;
+  }
+  function crTasksHook(url, method, input, init, bodyText, u) {
+    if (!/\/rest\/v1\/project_classroom_tasks/i.test(url)) return null;
+    var pn = (u.match(/[?&]project_number=eq\.([^&]+)/) || [])[1], id = (u.match(/[?&]id=eq\.([^&]+)/) || [])[1];
+    var single = /vnd\.pgrst\.object/i.test(clayHdr(input, init, 'Accept'));
+    var wantRows = /return=representation/i.test(clayHdr(input, init, 'Prefer'));
+    var ord = function (rows) { return rows.slice().sort(function (a, b) { return (a.classroom - b.classroom) || ((a.sort_order || 0) - (b.sort_order || 0)) || String(a.created_at || '').localeCompare(String(b.created_at || '')); }); };
+    if (method === 'GET') {
+      if (!pn) return null;
+      return crSeed(pn, url, input, init).then(function (rows) { return clayJson(ord(rows)); }, function () { return realFetch(input, init); });
+    }
+    var body = null; try { body = bodyText ? JSON.parse(bodyText) : null; } catch (e) { body = null; }
+    if (method === 'POST') {
+      var row = Array.isArray(body) ? body[0] : body;
+      if (!row || !row.project_number) return clayJson({ message: 'test page: task not understood' }, 400);
+      return crSeed(String(row.project_number), url, input, init).catch(function () { return []; }).then(function (rows) {
+        var now = new Date().toISOString();
+        var full = { id: row.id || (window.crypto && crypto.randomUUID ? crypto.randomUUID() : 'cr-' + Date.now() + '-' + Math.random().toString(16).slice(2)),
+          project_number: String(row.project_number), classroom: Number(row.classroom) || 1, description: row.description || '', assignee: row.assignee || '',
+          is_completed: !!row.is_completed, sort_order: Number(row.sort_order) || 0, created_at: now, updated_at: now };
+        rows.push(full); crSet(full.project_number, rows);
+        console.info('[test page] classroom task kept in this tab only');
+        return wantRows ? clayJson(single ? full : [full], 201) : clayJson(null, 201);
+      });
+    }
+    if (method === 'PATCH' || method === 'DELETE') {
+      var hit = id ? crFind(id) : null;
+      if (!hit) return wantRows && !single ? clayJson([], 200) : clayJson(null, 204);
+      if (method === 'DELETE') { hit.rows.splice(hit.i, 1); crSet(hit.pn, hit.rows); return clayJson(null, 204); }
+      var t = hit.rows[hit.i];
+      ['description', 'assignee', 'is_completed', 'sort_order'].forEach(function (k) { if (body && body[k] !== undefined) t[k] = body[k]; });
+      t.updated_at = new Date().toISOString();
+      crSet(hit.pn, hit.rows);
+      return wantRows ? clayJson(single ? t : [t], 200) : clayJson(null, 204);
+    }
+    return null;
+  }
+  function clayHook(url, method, input, init, bodyText) {
+    method = String(method || 'GET').toUpperCase();
+    var u = url; try { u = decodeURIComponent(url); } catch (e) {}
+    var crAnswer = crTasksHook(url, method, input, init, bodyText, u);
+    if (crAnswer) return crAnswer;
+    if (/\/rest\/v1\/casting_layout_positions/i.test(url)) {
+      var cid = (u.match(/[?&]casting_id=eq\.([^&]+)/) || [])[1], comp = (u.match(/[?&]component_id=eq\.([^&]+)/) || [])[1], area = (u.match(/[?&]area=eq\.([^&]+)/) || [])[1];
+      if (method === 'GET') {
+        if (!cid || comp) return null;
+        return clayPosSeed(cid, url, input, init).then(function (rows) { return clayJson(area ? rows.filter(function (r) { return r.area === area; }) : rows); }, function () { return realFetch(input, init); });
+      }
+      if (method === 'POST') {
+        var rows; try { rows = JSON.parse(bodyText); } catch (e) { return null; }
+        var one = !Array.isArray(rows); if (one) rows = [rows];
+        var ids = {}; rows.forEach(function (r) { if (r && r.casting_id) ids[r.casting_id] = 1; });
+        return Promise.all(Object.keys(ids).map(function (id) { return clayPosSeed(id, url, input, init).catch(function () { return []; }); })).then(function () {
+          var out = [];
+          rows.forEach(function (r) {
+            if (!r || !r.casting_id || !r.component_id) return;
+            var list = clayPosGet(r.casting_id) || [];
+            var a = r.area === 'A' ? 'A' : 'B';
+            var row = { id: 'clay-' + r.component_id + '-' + a, component_id: r.component_id, casting_id: r.casting_id, area: a, pos_x: Number(r.pos_x) || 0, pos_y: Number(r.pos_y) || 0, rotation: Number(r.rotation) === 90 ? 90 : 0, updated_at: new Date().toISOString() };
+            list = list.filter(function (x) { return !(x.component_id === r.component_id && x.area === a); });
+            list.push(row); clayPosSet(r.casting_id, list); out.push(row);
+          });
+          console.info('[test page] ' + out.length + ' form spot(s) kept in this browser tab only');
+          if (!/return=representation/i.test(clayHdr(input, init, 'Prefer'))) return clayJson(null, 201);
+          return clayJson(/vnd\.pgrst\.object/i.test(clayHdr(input, init, 'Accept')) || one ? (out[0] || null) : out, 201);
+        });
+      }
+      if (method === 'DELETE') {
+        if (!cid && !comp) return null;
+        var keys = [];
+        if (cid) keys.push('clayPos:' + cid);
+        else try { for (var i = 0; i < sessionStorage.length; i++) { var k = sessionStorage.key(i); if (k && k.indexOf('clayPos:') === 0) keys.push(k); } } catch (e) {}
+        var go = cid ? clayPosSeed(cid, url, input, init).catch(function () { return []; }) : Promise.resolve();
+        return go.then(function () {
+          keys.forEach(function (k) {
+            var id = k.slice(8), list = clayPosGet(id); if (!list) return;
+            var next = list.filter(function (x) { return !((!comp || x.component_id === comp) && (!area || x.area === area)); });
+            if (next.length !== list.length) clayPosSet(id, next);
+          });
+          return clayJson(null, 204);
+        });
+      }
+      return null;
+    }
+    if (method === 'GET' && /\/rest\/v1\/plant_schedule_settings/i.test(url)) {
+      var m = u.match(/[?&]key=(eq|in)\.([^&]*)/);
+      if (!m || /vnd\.pgrst\.object/i.test(clayHdr(input, init, 'Accept'))) return null;
+      var asked = m[1] === 'eq' ? [m[2]] : m[2].replace(/^\(|\)$/g, '').split(',').map(function (k) { return k.replace(/^"|"$/g, ''); });
+      var want = {}, any = false;      // real key -> the test key that was asked for
+      asked.forEach(function (k) { for (var p in CLAY_FALLBACK) if (k.indexOf(p) === 0) { want[CLAY_FALLBACK[p] + k.slice(p.length)] = k; any = true; } });
+      if (!any) return null;
+      return realFetch(input, init).then(function (res) {
+        if (!res.ok) return res;
+        return res.clone().json().then(function (rows) {
+          if (!Array.isArray(rows)) return res;
+          var have = {}; rows.forEach(function (r) { if (r) have[r.key] = 1; });
+          var missing = Object.keys(want).filter(function (rk) { return !have[want[rk]]; });
+          if (!missing.length) return res;
+          return realFetch(url.split('/rest/v1/')[0] + '/rest/v1/plant_schedule_settings?select=key,value&key=in.(' + missing.map(function (k) { return encodeURIComponent('"' + k + '"'); }).join(',') + ')', { method: 'GET', headers: clayReadHeaders(input, init) })
+            .then(function (r) { return r.ok ? r.json() : []; })
+            .then(function (real) {
+              (Array.isArray(real) ? real : []).forEach(function (r) { if (r && want[r.key]) rows.push({ key: want[r.key], value: r.value }); });
+              return clayJson(rows, 200);
+            });
+        }).catch(function () { return res; });
+      });
+    }
+    return null;
+  }
+  var realFetch = window.fetch.bind(window);
+  var TEST_SHEET = '';
+  var MILL_MOVES = [];   // preview only: [job, cast, day] Mill staging notes shown as Parts (the real rename runs after the sheet swap)   // set when this copy reads a different Google Sheet: it must not share the live cache
+  // Diagnostics: name any element / XHR request that fails, since the pane's console hides the URL.
+  window.addEventListener('error', function (e) {
+    var t = e.target; var u = t && (t.src || t.href);
+    if (u) console.warn('[test copy] resource failed: ' + (t.tagName || '?') + ' ' + u);
+  }, true);
+  var xo = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (m, u) {
+    this.addEventListener('loadend', function () { if (this.status >= 400) console.warn('[test copy] XHR ' + this.status + ' ' + m + ' ' + String(u).slice(0, 200)); });
+    return xo.apply(this, arguments);
+  };
+  var blocked = 0;
+  // Rows that belong to the 0860 "Test" casting (inventory / components), learned from what the database returns:
+  // edits and deletes of those rows save for real too, so an Import Remakes there can be tried and cleaned up.
+  var testRows = {};
+  function learn(url, res) {
+    if (!/\/rest\/v1\/(casting_inventory|casting_components)/i.test(url) || !res || !res.ok) return res;
+    try { res.clone().json().then(function (j) { (Array.isArray(j) ? j : [j]).forEach(function (r) { if (r && r.casting_id === '1a836a86-2709-4447-b604-d8e8a887bd0b' && r.id) testRows[r.id] = 1; }); }).catch(function () {}); } catch (e) {}
+    return res;
+  }
+  // Crates and crate assignments are LET THROUGH (they hit the real database) so trucks/crates can be tried here.
+  function isWrite(url, method, body) {
+    method = (method || 'GET').toUpperCase();
+    if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
+    if (/\/rest\/v1\/plant_schedule_settings/i.test(url) && testKeyOnly(url, method, String(body || ''))) return false;   // test-only keys
+    if (/\/rest\/v1\/casting_milestones/i.test(url) && (url + ' ' + String(body || '')).indexOf('1a836a86-2709-4447-b604-d8e8a887bd0b') >= 0) return false;   // board milestones + inventory lock save for real
+    if (/1a836a86-2709-4447-b604-d8e8a887bd0b|7a0554ad-5beb-4b73-83d7-c775f8ceff10/i.test(url + ' ' + String(body || '')) && /\/rest\/v1\/(batch_tickets|project_castings|casting_inventory|casting_components)/i.test(url)) return false;   // 0860 "Test" casting: saves for real so live refresh can be tried
+    if (/\/rest\/v1\/(sheets_cache|sheets_cache_status|rpc\/acquire_cache_update_lock|rpc\/release_cache_update_lock)/i.test(url)) return false;   // shared Google Sheets cache: same data whoever refreshes it; without this the board waits 30 s on a stale cache
+    if (/\/rest\/v1\/(casting_inventory|casting_components)/i.test(url)) { var hay = url + ' ' + String(body || ''); for (var id in testRows) if (hay.indexOf(id) >= 0) return false; }   // rows of the "Test" casting
+    return /\.supabase\.co\//i.test(url) || /sheets\.googleapis\.com|script\.google\.com/i.test(url);
+  }
+  window.fetch = function (input, init) {
+    var url = typeof input === 'string' ? input : (input && input.url) || '';
+    var method = (init && init.method) || (input && input.method) || 'GET';
+    if (TEST_SHEET && /\/rest\/v1\/(sheets_cache|sheets_cache_status|rpc\/acquire_cache_update_lock|rpc\/release_cache_update_lock)/i.test(url)) {
+      // Different sheet than live: never read or write the shared sheets_cache. Reads miss, the lock is always "ours", writes vanish.
+      if (/acquire_cache_update_lock/i.test(url)) return Promise.resolve(new Response('true', { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      if (/release_cache_update_lock/i.test(url)) return Promise.resolve(new Response('null', { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      if ((method || 'GET').toUpperCase() === 'GET') return Promise.resolve(new Response('{"code":"PGRST116","message":"test copy reads its own sheet, no shared cache"}', { status: 406, headers: { 'Content-Type': 'application/json' } }));
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }
+    var bodyText = (init && typeof init.body === 'string') ? init.body : '';
+    var clayAnswer = clayHook(url, method, input, init, bodyText);
+    if (clayAnswer) return clayAnswer;
+    if (!isWrite(url, method, bodyText)) return realFetch(input, init).then(function (res) {
+      learn(url, res);
+      if (MILL_MOVES.length && (method || 'GET').toUpperCase() === 'GET' && /\/rest\/v1\/task_descriptions/i.test(url) && res && res.ok) {
+        return res.clone().json().then(function (j) {
+          var list = Array.isArray(j) ? j : [j]; var n = 0;
+          var urlPn = (decodeURIComponent(url).match(/project_number=eq\.([^&]+)/) || [])[1] || '';   // the portal's per-job query does not select project_number
+          list.forEach(function (r) { var pn = r && (r.project_number || urlPn); if (r && r.department === 'Mill' && MILL_MOVES.some(function (m) { return m[0] === pn && m[1] === r.casting_number && m[2] === String(r.day_number); })) { r.department = 'Parts'; n++; } });
+          if (n) console.info('[test copy] preview: ' + n + ' Mill staging notes shown as Parts');
+          var hh = { 'Content-Type': 'application/json' }; var cr = res.headers.get('content-range'); if (cr) hh['Content-Range'] = cr;
+          return new Response(JSON.stringify(j), { status: res.status, headers: hh });
+        }).catch(function () { return res; });
+      }
+      if (res && res.status >= 400) console.warn('[test copy] HTTP ' + res.status + ' from ' + method + ' ' + url.split('?')[0] + ' ?' + (url.split('?')[1] || '').slice(0, 160));
+      return res;
+    });
+    blocked++;
+    var badge = document.getElementById('ro-test-count');
+    if (badge) badge.textContent = blocked + ' save' + (blocked === 1 ? '' : 's') + ' blocked';
+    console.info('[read-only test copy] blocked', method, url.split('?')[0]);
+    var prefer = '';
+    try { var h = new Headers((init && init.headers) || (input && input.headers) || {}); prefer = h.get('Prefer') || ''; } catch (e) {}
+    var wantsRows = /return=representation/i.test(prefer);
+    return Promise.resolve(new Response(wantsRows ? '[]' : null, {
+      status: wantsRows ? 200 : 204, headers: { 'Content-Type': 'application/json' } }));
+  };
+  document.addEventListener('DOMContentLoaded', function () {
+    var bar = document.createElement('div');
+    bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#b91c1c;color:#fff;' +
+      'font:700 13px/1.4 Segoe UI,Arial,sans-serif;padding:6px 14px;display:flex;gap:14px;justify-content:center;letter-spacing:.3px';
+    bar.innerHTML = '<span>TEST PAGE (Class Rooms: tasks per phase) — nothing here saves to the real portal. Classroom tasks you add, change, move or delete here stay in this browser tab only (a new tab starts again from the real tasks). Which phase a task is in saves to test-only copies.</span>' +
+      '<span id="ro-test-count" style="font-weight:400;opacity:.9">0 saves blocked</span>';
+    document.body.appendChild(bar);
+  });
+})();
+</script>
+
+<meta charset="UTF-8">
+<meta name="color-scheme" content="only light">
+<title>SOP — Optimizer Planning</title>
+<style>
+  @page { size: Letter portrait; margin: 0.5in; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    font-family: "Segoe UI", Arial, sans-serif;
+    color: #1a1a1a; font-size: 10.5pt; line-height: 1.32;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  .sheet { width: 100%; }
+
+  /* Header */
+  .head {
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 12px;
+    border-bottom: 3px solid #1f2937; padding-bottom: 5px; margin-bottom: 7px;
+  }
+  .head h1 { font-size: 22pt; letter-spacing: -0.3px; line-height: 1.05; flex: 1 1 auto; }
+  /* SOP number badge — mirrors the section-number squares on the SOP index */
+  .sopnum {
+    flex: 0 0 auto; min-width: 48px; height: 44px; padding: 0 9px; border-radius: 9px;
+    background: #1f2937; color: #fff;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 17pt; font-weight: 800; letter-spacing: -.5px;
+    margin-bottom: 3px;
+  }
+  .head h1 .eyebrow { display:block; font-size: 10pt; font-weight: 700; color:#6b7280; text-transform: uppercase; letter-spacing: 1.5px; margin-bottom: 3px; }
+  .head .meta { font-size: 8.5pt; color: #555; text-align: right; line-height: 1.4; }
+  .head .meta b { color:#111827; }
+
+  .lead {
+    font-size: 9.3pt; color:#374151; background:#f3f4f6; border-left:4px solid #1f2937;
+    padding: 3px 11px; border-radius: 3px; margin-bottom: 5px;
+  }
+  b { color:#111827; }
+
+  /* ===== Row grid: explanation left · optimizer card right ===== */
+  .row { display: grid; grid-template-columns: 1fr 300px; column-gap: 16px; break-inside: avoid; }
+
+  .exp { padding: 1px 0; align-self: center; }
+  .exp h3 { font-size: 9.2pt; color:#111827; display:inline; }
+  .exp p { font-size: 8pt; color:#4b5563; line-height: 1.24; }
+  .exp p b { color:#111827; }
+  .exp p.sub { padding-left:16px; border-left:2px solid #e2e8f0; margin-left:2px; }
+  /* group divider inside the card (Strip / Seal 3-day blocks) */
+  .gdiv {
+    font-size:6.8pt; font-weight:800; letter-spacing:.7px; color:#64748b; text-transform:uppercase;
+    background:#eef2f7; border:1px solid #e2e8f0; border-radius:5px; text-align:center; padding:2px 0;
+  }
+
+  /* the card rail (right column) — portal look */
+  .rail { background:#f8fafc; border-left:1.5px solid #dbe2ea; border-right:1.5px solid #dbe2ea; padding: 2px 10px; }
+  .rail.first { border-top:1.5px solid #dbe2ea; border-radius: 10px 10px 0 0; padding-top: 8px; }
+  .rail.last  { border-bottom:1.5px solid #dbe2ea; border-radius: 0 0 10px 10px; padding-bottom: 8px; }
+
+  .cardhead { display:flex; align-items:center; gap:5px; padding: 1px 2px 3px; }
+  .cardhead .cl { font-size:7pt; font-weight:800; letter-spacing:.8px; color:#94a3b8; }
+  .cardhead .cn { font-size:11pt; font-weight:800; color:#2563eb; }
+  .cardhead .ic { margin-left:auto; color:#cbd5e1; font-size:9pt; letter-spacing:2px; }
+
+  /* task row — mimics the portal */
+  .task {
+    display:flex; align-items:center; gap:7px;
+    background:#fff; border:1px solid #e2e8f0; border-radius:8px;
+    padding: 1.5px 8px;
+  }
+  .task .grip { color:#cbd5e1; font-size:8pt; letter-spacing:-1px; line-height:.6; }
+  .task .tname { font-weight:700; font-size:8.8pt; color:#1e293b; }
+  .task .hrs {
+    margin-left:auto; display:flex; align-items:center; gap:4px;
+  }
+  .task .hbox {
+    width:44px; text-align:center; border:1px solid #dbe2ea; border-radius:5px;
+    font-size:8.2pt; font-weight:700; color:#334155; padding:1px 0; background:#fff;
+  }
+  .task .hlab { font-size:6.8pt; font-weight:700; color:#94a3b8; letter-spacing:.5px; }
+  .task .chev { color:#cbd5e1; font-size:8pt; }
+
+  /* branch area */
+  .branch { display:flex; gap:6px; align-items:stretch; padding: 2px 0; }
+  .vjoin { width:2px; height:9px; background:#cbd5e1; margin:2px auto; border-radius:1px; }
+  .route { flex:1 1 0; min-width:0; border-radius:8px; padding:4px 5px 5px; }
+  .route .task .grip { display:none; }
+  .r-acid { background:#eff6ff; border:1.5px dashed #93c5fd; }
+  .r-grind{ background:#f5f3ff; border:1.5px dashed #c4b5fd; }
+  .r-init { background:#f0fdf4; border:1.5px dashed #86efac; }
+  .r-re   { background:#fffbeb; border:1.5px dashed #fcd34d; }
+  .r-init .rh { color:#15803d; }
+  .r-re .rh { color:#b45309; }
+  .route .rh { font-size:7pt; font-weight:800; text-transform:uppercase; letter-spacing:.6px; text-align:center; margin-bottom:4px; }
+  .r-acid .rh { color:#1d4ed8; }
+  .r-grind .rh { color:#6d28d9; }
+  .route .task { padding:1.5px 7px; }
+  .route .task + .task { margin-top:3px; }
+  .route .task .tname { font-size:8.2pt; white-space:nowrap; }
+  .route .task .hlab { display:none; }
+  .route .task .hbox { width:38px; font-size:7.8pt; }
+  .orb {
+    flex:0 0 auto; align-self:center; width:24px; height:24px; border-radius:50%;
+    background:#1f2937; color:#fff; font-size:7.5pt; font-weight:800;
+    display:flex; align-items:center; justify-content:center; text-transform:uppercase;
+  }
+
+  /* total — portal look */
+  .total {
+    display:flex; align-items:center; justify-content:space-between;
+    padding: 4px 4px 0; border-top:1.5px solid #e2e8f0; margin-top:3px;
+  }
+  .total .tl { font-size:8pt; font-weight:800; letter-spacing:.6px; color:#64748b; }
+  .total .tv { font-size:9.5pt; font-weight:800; color:#2563eb; }
+
+  .foot {
+    margin-top: 6px; border-top: 2px solid #1f2937; padding-top: 5px;
+    font-size: 8.4pt; color: #555; display:flex; justify-content:space-between; gap: 14px;
+  }
+  .foot span:last-child { flex: 0 0 auto; white-space: nowrap; }
+
+  /* Print button (screen only) */
+  .printbar { position: fixed; top: 14px; right: 14px; z-index: 50; }
+  .printbar button {
+    font-family: "Segoe UI", Arial, sans-serif; font-size: 11pt; font-weight: 700;
+    color: #fff; background: #1f2937; border: none; border-radius: 6px;
+    padding: 9px 16px; cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.25);
+    display: inline-flex; align-items: center; gap: 7px;
+  }
+  .printbar button:hover { background: #374151; }
+  .printbar button svg { width: 15px; height: 15px; }
+
+  @media screen {
+    body { background: #e5e7eb; padding: 24px 0; }
+    .sheet { width: 8.5in; min-height: 11in; margin: 0 auto; background: #fff; padding: 0.5in; box-shadow: 0 4px 18px rgba(0,0,0,.18); }
+  }
+  @media print { html, body { background: #fff !important; } .printbar { display: none !important; } }
+</style>
+</head>
+<body>
+
+<div class="printbar">
+  <button onclick="window.print()">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+         stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="6 9 6 2 18 2 18 9"></polyline>
+      <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+      <rect x="6" y="14" width="12" height="8"></rect>
+    </svg>
+    Print
+  </button>
+</div>
+
+<div class="sheet">
+
+  <div class="head">
+    <span class="sopnum">5</span>
+    <h1><span class="eyebrow">Process Overview</span>
+        Optimizer Planning</h1>
+    <div class="meta">
+      <b>Rev:</b> 0.2 (draft)<br>
+      <b>Type:</b> How the estimate is built<br>
+      <b>Owner:</b> ____________
+    </div>
+  </div>
+
+  <div class="lead">
+    <b>Total hours to distribute:</b> from the Proposal, take <b>Fabrication Revenue + Crate Revenue +
+    Shipping Load</b> values only, and divide by <b>$135 per hour</b> — that is the project's total manhours.
+    Distribute them across the castings — <b>initial build castings get more hours than re-build castings</b>.
+  </div>
+
+  <!-- card header -->
+  <div class="row">
+    <div class="exp"><p>One card per casting — hours are estimated <b>per casting</b>, task by task.</p></div>
+    <div class="rail first">
+      <div class="cardhead"><span class="cl">CAST</span><span class="cn">1</span><span class="ic">▢ ▢</span></div>
+    </div>
+  </div>
+
+  <!-- BUILD BRANCH -->
+  <div class="row">
+    <div class="exp">
+      <p><b>The build — one route.</b> A first-time casting takes the <b>initial build</b> route —
+      <b>Mill</b> the form parts, then <b>Form Out</b> to assemble, caulk, and seal the mold. A casting
+      poured off an existing form takes the <b>Re-Build</b> route instead.</p>
+    </div>
+    <div class="rail">
+      <div class="vjoin"></div>
+      <div class="branch">
+        <div class="route r-init">
+          <div class="rh">Initial Build Route</div>
+          <div class="task"><span class="grip">⣿</span><span class="tname">Mill</span><span class="hrs"><span class="hbox">23–30</span><span class="hlab">HRS</span></span></div>
+          <div class="task"><span class="grip">⣿</span><span class="tname">Form Out</span><span class="hrs"><span class="hbox">20–30</span><span class="hlab">HRS</span></span></div>
+        </div>
+        <span class="orb">or</span>
+        <div class="route r-re">
+          <div class="rh">Re-Build Route</div>
+          <div class="task"><span class="grip">⣿</span><span class="tname">Re-Build</span><span class="hrs"><span class="hbox">10–15</span><span class="hlab">HRS</span></span></div>
+        </div>
+      </div>
+      <div class="vjoin"></div>
+    </div>
+  </div>
+
+  <!-- Cast -->
+  <div class="row">
+    <div class="exp"><p><b>Batch &amp; pour</b> — mix per the batch tickets, pour, vibrate, and screed the piece.</p></div>
+    <div class="rail"><div class="task"><span class="grip">⣿</span><span class="tname">Cast</span><span class="hrs"><span class="hbox">25–35</span><span class="hlab">HRS</span><span class="chev">⌄</span></span></div></div>
+  </div>
+
+  <!-- DM -->
+  <div class="row">
+    <div class="exp"><p><b>Demold</b> — strip the cured piece out of the form.</p></div>
+    <div class="rail"><div class="task"><span class="grip">⣿</span><span class="tname">DM</span><span class="hrs"><span class="hbox">15–20</span><span class="hlab">HRS</span><span class="chev">⌄</span></span></div></div>
+  </div>
+
+  <!-- BRANCH -->
+  <div class="row">
+    <div class="exp">
+      <p><b>The finish — one route, never both.</b> Either an <b>acid wash</b> (cast finish) or a
+      <b>grind</b> (honed finish); each route ends with its own touch-up day — <b>ATU</b> or <b>GTU</b>.</p>
+    </div>
+    <div class="rail">
+      <div class="vjoin"></div>
+      <div class="branch">
+        <div class="route r-acid">
+          <div class="rh">Acid Wash Route</div>
+          <div class="task"><span class="grip">⣿</span><span class="tname">Acid Wash</span><span class="hrs"><span class="hbox">15–20</span><span class="hlab">HRS</span></span></div>
+          <div class="task"><span class="grip">⣿</span><span class="tname">ATU</span><span class="hrs"><span class="hbox">5–10</span><span class="hlab">HRS</span></span></div>
+        </div>
+        <span class="orb">or</span>
+        <div class="route r-grind">
+          <div class="rh">Grind Route</div>
+          <div class="task"><span class="grip">⣿</span><span class="tname">G/F</span><span class="hrs"><span class="hbox">15–20</span><span class="hlab">HRS</span></span></div>
+          <div class="task"><span class="grip">⣿</span><span class="tname">GOF</span><span class="hrs"><span class="hbox">10–15</span><span class="hlab">HRS</span></span></div>
+          <div class="task"><span class="grip">⣿</span><span class="tname">GTU</span><span class="hrs"><span class="hbox">5–10</span><span class="hlab">HRS</span></span></div>
+        </div>
+      </div>
+      <div class="vjoin"></div>
+    </div>
+  </div>
+
+  <!-- Strip block — always 3 days -->
+  <div class="row">
+    <div class="exp"><p><b>Strip</b> — always <b>3 days</b>, one task per day. Totals <b>10–15 hrs</b>, about 3–5 per day:</p></div>
+    <div class="rail"><div class="gdiv">Strip — always 3 days · 10–15 hrs total</div></div>
+  </div>
+  <div class="row">
+    <div class="exp"><p class="sub"><b>Azek</b> — remove the Azek fillers from the concrete.</p></div>
+    <div class="rail"><div class="task"><span class="grip">⣿</span><span class="tname">Azek</span><span class="hrs"><span class="hbox">3–5</span><span class="hlab">HRS</span><span class="chev">⌄</span></span></div></div>
+  </div>
+  <div class="row">
+    <div class="exp"><p class="sub"><b>Strips</b> — install the strips in the concrete.</p></div>
+    <div class="rail"><div class="task"><span class="grip">⣿</span><span class="tname">Strips</span><span class="hrs"><span class="hbox">3–5</span><span class="hlab">HRS</span><span class="chev">⌄</span></span></div></div>
+  </div>
+  <div class="row">
+    <div class="exp"><p class="sub"><b>Touch Up</b> — touch up the strips.</p></div>
+    <div class="rail"><div class="task"><span class="grip">⣿</span><span class="tname">Touch Up</span><span class="hrs"><span class="hbox">3–5</span><span class="hlab">HRS</span><span class="chev">⌄</span></span></div></div>
+  </div>
+
+  <!-- Seal block — always 3 days -->
+  <div class="row">
+    <div class="exp"><p><b>Seal</b> — always <b>3 days</b>, one task per day. Totals <b>10–15 hrs</b>, about 3–5 per day:</p></div>
+    <div class="rail"><div class="gdiv">Seal — always 3 days · 10–15 hrs total</div></div>
+  </div>
+  <div class="row">
+    <div class="exp"><p class="sub"><b>Seal</b> — first day of sealing.</p></div>
+    <div class="rail"><div class="task"><span class="grip">⣿</span><span class="tname">Seal</span><span class="hrs"><span class="hbox">3–5</span><span class="hlab">HRS</span><span class="chev">⌄</span></span></div></div>
+  </div>
+  <div class="row">
+    <div class="exp"><p class="sub"><b>Seal2</b> — second day of sealing.</p></div>
+    <div class="rail"><div class="task"><span class="grip">⣿</span><span class="tname">Seal2</span><span class="hrs"><span class="hbox">3–5</span><span class="hlab">HRS</span><span class="chev">⌄</span></span></div></div>
+  </div>
+  <div class="row">
+    <div class="exp"><p class="sub"><b>TU</b> — touch up the sealer.</p></div>
+    <div class="rail"><div class="task"><span class="grip">⣿</span><span class="tname">TU</span><span class="hrs"><span class="hbox">3–5</span><span class="hlab">HRS</span><span class="chev">⌄</span></span></div></div>
+  </div>
+
+  <!-- Rack -->
+  <div class="row">
+    <div class="exp"><p><b>Rack</b> — move the piece onto the rack.</p></div>
+    <div class="rail"><div class="task"><span class="grip">⣿</span><span class="tname">Rack</span><span class="hrs"><span class="hbox">3–4</span><span class="hlab">HRS</span><span class="chev">⌄</span></span></div></div>
+  </div>
+
+  <!-- Build Crate -->
+  <div class="row">
+    <div class="exp"><p><b>Build the crate</b> — build the shipping crate for the piece.</p></div>
+    <div class="rail"><div class="task"><span class="grip">⣿</span><span class="tname">Build</span><span class="hrs"><span class="hbox">3–4</span><span class="hlab">HRS</span><span class="chev">⌄</span></span></div></div>
+  </div>
+
+  <!-- Load Crate -->
+  <div class="row">
+    <div class="exp"><p><b>Load the crate</b> — load and secure the piece in its crate.</p></div>
+    <div class="rail"><div class="task"><span class="grip">⣿</span><span class="tname">Load</span><span class="hrs"><span class="hbox">3–4</span><span class="hlab">HRS</span><span class="chev">⌄</span></span></div></div>
+  </div>
+
+  <!-- Ship -->
+  <div class="row">
+    <div class="exp"><p><b>Ship</b> — load the truck and deliver to the site.</p></div>
+    <div class="rail"><div class="task"><span class="grip">⣿</span><span class="tname">Ship</span><span class="hrs"><span class="hbox">1</span><span class="hlab">HRS</span><span class="chev">⌄</span></span></div></div>
+  </div>
+
+  <!-- Total -->
+  <div class="row">
+    <div class="exp"><p>The casting's <b>total manhours</b> — a typical casting lands in this range.
+    Reviewed with the Team Leaders at Classroom, then finalized as
+    <b>Final Optimizer HRS</b> on the Releasability Board.</p></div>
+    <div class="rail last">
+      <div class="total"><span class="tl">TOTAL</span><span class="tv">100–175 hrs</span></div>
+    </div>
+  </div>
+
+  <div class="foot">
+    <span><b>Bottom line:</b> One card per casting; an hour figure on every task down its path through the shop. At finish, estimate <b>one route only</b> — acid wash or grind, never both. Review with Team Leaders, then finalize on the Releasability Board.</span>
+    <span><b>Section 5</b> — Optimizer Planning</span>
+  </div>
+
+</div>
+</body>
+</html>
