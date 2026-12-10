@@ -46,13 +46,13 @@ export const MILESTONE_HOW = {
     'Labels': "Green when the labels are printed from the Tracking tab. Orange if they were printed before the inventory was final, or the inventory's types or quantities changed after: print them again. A size change alone does not count, the labels show no size.",
     'Final Tracking': "Green when the Final Tracking sheet is printed from the Tracking tab. Orange if it was printed before the inventory was final, or the inventory's types, quantities or colors changed after: print it again. A size change alone does not count, the sheet shows no size.",
     'Batching Sheets': 'Green when the batch tickets are printed (Batch Tickets tab or the Jane Street page). Orange while the inventory is being changed, or if it changed after printing. When engineering marks the inventory ready, the portal checks whether the tickets really change and turns this back to green if they do not. A casting split over its cast days: only the days whose tickets change are printed again, the note names them.',
-    'Casting Layout': 'Orange once forms are laid out on the Casting Layout tab, or once a special condition is set. Green when the layout is printed, or when the special-condition notice is printed (Print Layout on the Casting Layout tab).',
+    'Casting Layout': "Orange once forms are laid out on the Casting Layout tab, or once a special condition is set. Green when the layout is printed, or when the special-condition notice is printed (Print Layout on the Casting Layout tab). Orange again when the inventory or a base size changes after the print, unless the layout comes out the same (a piece with a base size is drawn at its base, so its concrete size alone does not count).",
     'Shop Folder Cover': 'Orange when Print INITIAL Cover is printed (step 1). Green when Print FINAL Cover is printed for that casting (step 2).',
     'Mitti QC Template': 'Click the cell to change it (nothing in the portal sets it yet).',
     'Inflow Sales Ticket': 'Click the cell to change it (nothing in the portal sets it yet).',
     '3D Drawings/Parts List': 'Click the cell to change it (nothing in the portal sets it yet).',
     'Toolpath Program': 'Click the cell to change it (nothing in the portal sets it yet).',
-    'Jig List': 'Orange when the jig list is imported from the Casting Inventory on the Jig List tab. Green when it is printed. Grey N/A when the casting has no jigs (condition set on the tab).',
+    'Jig List': "Orange when the jig list is imported from the Casting Inventory on the Jig List tab. Green when it is printed. Orange again when the inventory changes after the print, unless the jig list comes out the same (only the side each jig is made on counts). Grey N/A when the casting has no jigs (condition set on the tab).",
     'Staging': 'Red = no staging notes. Orange = some days have a note. Green = every day of every department has a note, entered on the Staging tab or on the weekly cards.',
     'Green Sticker': 'Board only: the DOP clicks it at final folder QC.'
 };

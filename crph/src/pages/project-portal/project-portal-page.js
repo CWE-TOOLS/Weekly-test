@@ -129,12 +129,12 @@ import {
     deleteClassroomTask,
     setClassroomTasksOrder
 } from '../../services/classroom-tasks-service.js?v=20261210-1';
-import { renderCastingLayout, computeLayoutRects, parseDimension, resolveBase, tableBlockRects, buildForms, packPieces, CASTING_AREAS } from './casting-layout.js?v=20261208-1';
+import { renderCastingLayout, computeLayoutRects, parseDimension, resolveBase, tableBlockRects, buildForms, packPieces, CASTING_AREAS } from './casting-layout.js?v=20261210-11';
 import { LAYOUT_FORMS_PREFIX, normLayoutForms, layoutFormsStore, baseIgnored, basePcs, pcsPerBase, layoutFormsBasesText, newBaseId } from '../../utils/layout-forms.js?v=20261208-2';
-import { attachLayoutDrag } from './casting-layout-drag.js?v=20261208-1';
+import { attachLayoutDrag } from './casting-layout-drag.js?v=20261210-11';
 import { LAYOUT_DAYS_PREFIX, normLayoutDays, resolveLayoutDays, layoutDayRows, layoutDaysEmpty, layoutDaysCanon, castDayDates, layoutDayOf, layoutDaysSplit, layoutDaySide, placeKeys, inventoryPieceRows, inventoryRowsOfDay, batchDaysStamp, batchDaysPrinted, batchDaysNote, batchDaysChanged } from '../../utils/layout-days.js?v=20261203-1';
 import { REPAIR_KIT_PREFIX, REPAIR_KIT_LABEL, normRepairKit, repairKitStates, repairKitAfterClick, repairKitAfterPrint, repairKitToStore } from '../../utils/repair-kit.js?v=20261125-7';
-import { activateJigListTab } from './jig-list.js?v=20261124-2';
+import { activateJigListTab, jigImportSignature, jigStoredSignature } from './jig-list.js?v=20261210-11';
 import { CI_DEPENDENT, MS, CI_STATE, milestonesApply, AUTO_MILESTONES, PORTAL_MANUAL_MILESTONES, APPROVALS_TAB_ITEMS } from '../../config/milestones-config.js?v=20261119-1';
 import { SLUMP_TARGET_DEFAULTS, FINAL_BACKUP_PIG_REDUCTION_PCT, parsePigReduction, BT_IMPORT_META, btOverrides, btImportStamp, btStampDate, additiveAmount, batchTotalsRows, renderBatchTotals, clampSlumpTarget, formatSlumpLabel, renderSlumpGraphic, renderBatchTicketCard, BATCH_PRINT_CSS, leftOverTicket } from '../../services/batch-ticket-render.js?v=20261125-1';
 import { finishingProductsHtml, faceSqFtOfInventory, loadFinishingDefs, initFinishingEditor } from '../../services/finishing-products.js?v=20261207-2';   // moved out 2026-10-30 so the weekly's week print shares the ticket code
@@ -6155,9 +6155,106 @@ function msInventoryChanged(castingId) {
             if (r.status === MS.ORANGE && r.note === INV_CHANGED_NOTE && invBaselineIsAsPrinted(castingId, r)) msSet(castingId, m, MS.GREEN, { note: null });
         } else if (r.status === MS.GREEN && !String(r.note || '').startsWith(LAYOUT_CONDITION_PREFIX)) {
             msSet(castingId, m, MS.ORANGE, { note: INV_CHANGED_NOTE });
+            if (SIZE_JUDGED.includes(m)) scheduleSizeJudge(castingId, m);     // orange first; green again when the sheet comes out the same
+        } else if (SIZE_JUDGED.includes(m) && r.status === MS.ORANGE && r.note === INV_CHANGED_NOTE) {
+            scheduleSizeJudge(castingId, m);                                  // a later edit may have put the sheet back as printed
         }
     }
     deriveColorLogMilestones();
+}
+
+// ---- A change that does not reach the sheet (2026-12-10): Jig List and Casting Layout ----
+// user: "the jig list will only change if the type's dim changed that actually affects the jig. in the case of ln1.a
+// the concrete went from 85.5 to 88 ... the jig is made on the short side. so that really is unaffected. also the
+// concrete changed but the base size didn't so casting layout is really unaffected (... since we have the base dim
+// entered and that is unchanged)". Rule he agreed to: the Jig List flips only when the side the jig is made on (or the
+// type) changes; the Casting Layout, for a type with a base size, only on type / pieces, or when the piece no longer
+// fits its base or turns.
+// Both prints draw from more than the inventory (the picks kept in the jig list; the base sizes and the casting's
+// base settings), read from the database, so they cannot be part of the [inv:...] marks. They are judged like the
+// batch tickets are (ciBatchReprintCheck): the light goes orange at once, as before, and the sheet as it would come
+// out NOW is compared with the sheet as PRINTED. The same -> green again (the print stamp stays). Not known (a jig
+// list typed by hand or imported again since the print, a layout printed before this existed, anything that cannot
+// be read) -> it stays orange: a reprint too many is the safe mistake.
+const SIZE_JUDGED = ['Jig List', 'Casting Layout'];
+const SIZE_JUDGE_WORDS = { 'Jig List': 'the jig list', 'Casting Layout': 'the casting layout' };
+const sizeJudgeTimers = new Map();    // "castingId|milestone" -> timer
+const sizeJudgeLatest = new Map();    // "castingId|milestone" -> number of the newest check (an older one that ends late is dropped)
+let sizeJudgeSeq = 0;
+function scheduleSizeJudge(castingId, m) {
+    const key = castingId + '|' + m;
+    clearTimeout(sizeJudgeTimers.get(key));
+    sizeJudgeTimers.set(key, setTimeout(() => { sizeJudgeTimers.delete(key); sizeJudge(castingId, m); }, 900));
+}
+/** Two stamps written by the same print (the light's and the print record's). */
+function samePrintMoment(a, b) {
+    const x = Date.parse(a || ''), y = Date.parse(b || '');
+    return Number.isFinite(x) && Number.isFinite(y) && Math.abs(x - y) <= 120000;
+}
+/** What the Casting Layout draws for each inventory row, as one comparable text: the form at its base size where the
+ *  type has one that is used (the concrete is not drawn on it), else the piece's own sizes. Pieces that share a base
+ *  (pieces per base, a board added on the tab) are laid out by their sizes, so their sizes count. */
+function layoutFormsSignature(castingId, master, hand, cfg) {
+    const rows = getInventoryFor(castingId);
+    const boards = !!layoutFormsBasesText(cfg);
+    const bases = clEffBases(castingId, rows, hand, cfg, master || null);
+    const list = rows.map(r => {
+        const type = String(r.type || '').trim();
+        const units = (parseInt(r.quantity, 10) || 0) + (parseInt(r.extras, 10) || 0);
+        const own = `${type}|${units}|${r.width == null ? '' : r.width}x${r.length == null ? '' : r.length}`;
+        const w = parseDimension(r.width), l = parseDimension(r.length);
+        const b = (bases && type) ? bases[type] : null;
+        if (boards || !b || !(w > 0) || !(l > 0) || Math.floor(Number(b.pcs) || 0) >= 2) return own;
+        const rb = resolveBase(b, w, l);
+        return (rb && !rb.bad) ? `${type}|${units}|base ${rb.w}x${rb.l}` : own;
+    });
+    list.sort();
+    return invHash(list.join('\n')) + '-' + list.length;
+}
+/** 'same' = an import from the inventory as it is now makes the jig rows that were printed; 'changed'; 'unknown'. */
+async function jigSizeVerdict(castingId) {
+    const pn = String(currentProjectNumber || '').trim();
+    if (!pn || currentCastingInventoryLoadedFor !== currentProjectNumber) return 'unknown';
+    const res = await loadJigListsForScrim(pn);                       // read fresh; an error is "unknown" for the caller
+    const data = res && res.byCasting ? res.byCasting.get(castingId) : null;
+    if (!data || typeof data !== 'object' || !data.inv || !data.inv.importedAt) return 'unknown';   // typed by hand: nobody can tell
+    const stamp = msRow(castingId, 'Jig List')?.stamped_at || '';
+    let printed = null;
+    if (data.printed && typeof data.printed.sig === 'string') { if (samePrintMoment(data.printed.at, stamp)) printed = data.printed.sig; }
+    else if (Date.parse(data.inv.importedAt) <= Date.parse(stamp)) printed = jigStoredSignature(data);   // printed before 2026-12-10 and not imported since: the list on file is the printed one
+    if (printed === null || currentCastingInventoryLoadedFor !== currentProjectNumber) return 'unknown';
+    return jigImportSignature(getInventoryFor(castingId), data) === printed ? 'same' : 'changed';
+}
+/** 'same' = the forms the layout draws from the inventory as it is now are the ones that were printed. */
+async function layoutSizeVerdict(castingId) {
+    const c = currentCastings.find(x => x.id === castingId);
+    if (!c || currentCastingInventoryLoadedFor !== currentProjectNumber) return 'unknown';
+    const key = CL_PRINT_PREFIX + castingId, handKey = CL_BASES_PREFIX + castingId;
+    const [bases, rows, cfgs] = await Promise.all([loadTypeMasterBases([clMasterRef(c)]), loadSettingRows([key, handKey], { strict: true }), loadLayoutFormsFor([castingId], true)]);
+    if (!bases.has(castingId) || currentCastingInventoryLoadedFor !== currentProjectNumber) return 'unknown';
+    const rec = rows.get(key);
+    if (!rec || typeof rec.forms !== 'string' || !samePrintMoment(rec.at, msRow(castingId, 'Casting Layout')?.stamped_at)) return 'unknown';   // printed before 2026-12-10, or the record is not of the last print
+    const hand = rows.get(handKey);
+    return layoutFormsSignature(castingId, bases.get(castingId), hand && typeof hand === 'object' ? hand : null, cfgs.get(castingId) || null) === rec.forms ? 'same' : 'changed';
+}
+/** A light that is orange "changed after this was printed": does the change reach the sheet? Returns the verdict
+ *  ('same' turned it green), or null when there was nothing to judge. */
+async function sizeJudge(castingId, m) {
+    const key = castingId + '|' + m;
+    clearTimeout(sizeJudgeTimers.get(key)); sizeJudgeTimers.delete(key);
+    const waiting = () => { const r = msRow(castingId, m); return !!r && r.status === MS.ORANGE && r.note === INV_CHANGED_NOTE; };
+    if (!msOn() || !waiting()) return null;
+    const pn = currentProjectNumber, seq = ++sizeJudgeSeq;
+    sizeJudgeLatest.set(key, seq);
+    let verdict = 'unknown';
+    try { verdict = m === 'Jig List' ? await jigSizeVerdict(castingId) : await layoutSizeVerdict(castingId); }
+    catch (err) { logger.warn('[milestones] ' + m + ': could not tell whether the change reaches the sheet (it stays orange):', err); }
+    if (currentProjectNumber !== pn || sizeJudgeLatest.get(key) !== seq || !waiting()) return null;
+    if (verdict === 'same') {
+        invRebaseAfterPrint(castingId, m);                     // the printed sheet stands for the inventory as it is now: compared with this from here on
+        await msSet(castingId, m, MS.GREEN, { note: null });   // the print stamp stays: the printed sheet is still right
+    }
+    return verdict;
 }
 /** Color Log: red = no color on the casting, orange = color entered, green = color log printed since. */
 function deriveColorLogMilestones() {
@@ -6222,6 +6319,11 @@ async function ciPmReady(castingId) {
 }
 async function ciAdvance(castingId) {
     if (ciStatus(castingId) !== MS.ORANGE) return;   // nothing entered yet, or already ready
+    // Jig List / Casting Layout that are orange "changed after printed" are judged once more with the inventory as
+    // it is marked ready (2026-12-10): the same sheet -> green, and its mark moves with the rest below.
+    const sameSheets = [];
+    for (const m of SIZE_JUDGED) { if ((await sizeJudge(castingId, m)) === 'same') sameSheets.push(m); }
+    if (ciStatus(castingId) !== MS.ORANGE) return;
     const reprint = await ciBatchReprintCheck(castingId);   // against the as-printed marks, before the new ones replace them
     const keep = invOutOfDatePrints(castingId, reprint);     // before the marks move: these stay compared with what they were printed from
     const early = ciEarlyPrintsSettle(castingId);           // prints made through the hold: as printed → green, moved → stays orange
@@ -6229,6 +6331,8 @@ async function ciAdvance(castingId) {
     invEdits.clear();
     ciBatchReprintReport(castingId, reprint);
     ciEarlyPrintsReport(castingId, early);
+    // one message for both: a second toast would replace the first
+    if (sameSheets.length) showToast(`${msCastName(castingId)}: ${sameSheets.map(m => SIZE_JUDGE_WORDS[m]).join(' and ')} ${sameSheets.length === 1 ? 'comes' : 'come'} out the same — no need to print ${sameSheets.length === 1 ? 'it' : 'them'} again.`, 'success', 10000);
     renderCastings();
 }
 /** Batch tickets printed from this inventory went orange because of the edits: do their numbers really change?
@@ -7197,8 +7301,7 @@ async function loadMasterBasesInto(refs) {
 }
 /** The base sizes one casting's forms are drawn with, by type: the master's (auto: long side along the panel's long
  *  side, refused when smaller than the panel), else the one typed on this tab. null = none. */
-function clEffBases(castingId, components, hand, cfg = null) {
-    const master = clMasterBases.get(castingId);
+function clEffBases(castingId, components, hand, cfg = null, master = clMasterBases.get(castingId)) {
     const out = { ...(hand || {}) };
     if (master && master.size) for (const c of components || []) {
         const type = (c.type || '').trim();
@@ -8585,8 +8688,10 @@ async function saveLayoutPrintRecord(castingId) {
         const cfg = (await loadLayoutFormsFor([castingId], true)).get(castingId) || null;   // not read = an error: the old record stays
         const fp = layoutBaseFingerprint(castingId, bases.get(castingId), cfg);
         const key = CL_PRINT_PREFIX + castingId;
-        const had = (await loadSettingRows([key])).get(key);
-        if (fp || had) await setSettingRow(key, fp ? { fp, at: new Date().toISOString() } : null);
+        // 2026-12-10: the forms as printed too (layoutFormsSignature), for the "does a size change reach the layout" check
+        const hand = (await loadSettingRows([CL_BASES_PREFIX + castingId], { strict: true })).get(CL_BASES_PREFIX + castingId);
+        const forms = layoutFormsSignature(castingId, bases.get(castingId), hand && typeof hand === 'object' ? hand : null, cfg);
+        await setSettingRow(key, { fp, at: new Date().toISOString(), forms });
     } catch (err) { logger.warn('[milestones] layout print record not saved:', err); }
 }
 let layoutBaseDeriveTimer = null, layoutBaseDeriveBusy = false, layoutBaseDeriveAgain = false;
@@ -8622,11 +8727,11 @@ async function deriveLayoutBaseMilestones() {
                 // before it means our orange never reached the database (connection lost): it is told again.
                 if (rec && rec.flagged === now && Date.parse(r.updated_at || '') > Date.parse(rec.flaggedAt || '')) continue;
                 await msSet(c.id, 'Casting Layout', MS.ORANGE, { note: BASE_CHANGED_NOTE });
-                await setSettingRow(key, { fp: asPrinted, at: rec?.at || null, flagged: now, flaggedAt: new Date().toISOString() });
+                await setSettingRow(key, { fp: asPrinted, at: rec?.at || null, flagged: now, flaggedAt: new Date().toISOString(), ...(rec && typeof rec.forms === 'string' ? { forms: rec.forms } : {}) });
                 showToast(`${msCastName(c.id)}: base size entered or changed after the casting layout was printed — Casting Layout is orange until it is printed again.`, 'warning', 9000);
             } else if (r.status === MS.ORANGE && msNote(r) === BASE_CHANGED_NOTE && now === asPrinted) {
                 await msSet(c.id, 'Casting Layout', MS.GREEN, { note: null });       // the sizes are back as printed
-                if (rec && rec.flagged !== undefined) await setSettingRow(key, asPrinted ? { fp: asPrinted, at: rec.at || null } : null);
+                if (rec && rec.flagged !== undefined) await setSettingRow(key, (asPrinted || typeof rec.forms === 'string') ? { fp: asPrinted, at: rec.at || null, ...(typeof rec.forms === 'string' ? { forms: rec.forms } : {}) } : null);
             }
         }
     } catch (err) {

@@ -19,7 +19,7 @@
  * @module pages/project-portal/casting-layout-drag
  */
 
-import { rectsOverlap, isRectInsideTables, rectTouchesTables } from './casting-layout.js?v=20261208-1';
+import { rectsOverlap, isRectInsideTables, rectTouchesTables } from './casting-layout.js?v=20261210-11';
 
 /** Pixels the pointer must travel before a press counts as a drag. */
 const DRAG_THRESHOLD = 3;

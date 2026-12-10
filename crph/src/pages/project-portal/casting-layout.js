@@ -782,9 +782,9 @@ function buildMoldGroup(NS, rec, tx, ty, ts, fontSize, offsetPerSide) {
   let ix = ts(offsetPerSide), iy = ix;
   if (rec.mold.group) { ix = 0; iy = 0; }
   else if (rec.mold.baseSet) {
-    const turned = Math.abs(rec.sw - rec.mold.outerW) > 0.01 && Math.abs(rec.sw - rec.mold.outerL) <= 0.01;
-    ix = ts(Math.max(0, (rec.sw - (turned ? rec.mold.concreteL : rec.mold.concreteW)) / 2));
-    iy = ts(Math.max(0, (rec.sh - (turned ? rec.mold.concreteW : rec.mold.concreteL)) / 2));
+    // 2026-12-10 (user): "don't print the dashed concrete on pieces that have base L and W". The form is built to
+    // its base: a concrete size that changes while the base stays must leave the sheet exactly as printed.
+    ix = 0; iy = 0;
   }
   if ((ix > 0 || iy > 0) && mw > ix * 2 && mh > iy * 2) {
     const innerRect = svgRect(NS, mx + ix, my + iy, mw - ix * 2, mh - iy * 2, 'none', '#333', 0.3);

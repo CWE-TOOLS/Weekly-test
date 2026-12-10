@@ -1062,7 +1062,46 @@ function xsecPrintHTML(si){
 /* Releasability (2026-10-15): the portal gates jig printouts on the Casting Inventory being final and
    stamps the "Jig List" column when something is printed or the deliverable is saved. */
 async function jigGate(){ const g = window.__ppMilestones; return (g && currentCastingId) ? g.printGate([currentCastingId], 'Jig List') : true; }
-function jigStamp(){ if (currentCastingId) window.__ppMilestones?.stampPrinted([currentCastingId], 'Jig List'); }
+function jigStamp(){
+  if (!currentCastingId) return;
+  window.__ppMilestones?.stampPrinted([currentCastingId], 'Jig List');
+  // 2026-12-10: remember what the imported rows were when this was printed, so a later inventory change can be told
+  // from one that leaves the jig list as printed (the portal's "does it reach the jig list" check reads it).
+  if (S){ S.printed = { sig: jigStoredSignature(S), at: new Date().toISOString() }; scheduleSave(); }
+}
+
+/* ---- Does an inventory change reach the jig list? (2026-12-10) ----
+   user: "the jig list will only change if the type's dim changed that actually affects the jig ... the concrete went
+   from 85.5 to 88 ... the jig is made on the short side. so that really is unaffected".
+   The rows an import makes are a function of the inventory and of the picks kept in the list (side per part,
+   thickness per part, share tolerance). Both functions below describe those rows as one text, so "what an import
+   would make now" can be compared with "what was printed". Hand-added rows are not part of it: no import touches them. */
+function jigRowSig(sec, custom, lo, hi, label){
+  const name = String(label || '').split(', ').map(x => x.trim()).filter(Boolean).sort().join(', ');   // the order of the parts in a shared label does not count
+  return custom ? `${sec}|c|${custom}|${name}` : `${sec}|w|${lo}|${hi}|${name}`;
+}
+function jigSecCount(data){ return Array.isArray(data && data.sections) && data.sections.length ? data.sections.length : 1; }
+/** The imported rows of a saved jig list (data.panels with src 'inv'), as one comparable text. */
+export function jigStoredSignature(data){
+  const n = jigSecCount(data);
+  const rows = (Array.isArray(data && data.panels) ? data.panels : []).filter(p => p && p.src === 'inv');
+  return rows.map(p => {
+    const sec = (p.sec >= 0 && p.sec < n) ? p.sec : 0;
+    const lo = parseInches(p.W), hi = (p.Wmax != null && String(p.Wmax).trim()) ? parseInches(p.Wmax) : lo;
+    return jigRowSig(sec, p.custom || '', lo, hi, p.label);
+  }).sort().join('\n');
+}
+/** The rows an import from these inventory rows would make with this list's picks, as the same kind of text. */
+export function jigImportSignature(rows, data){
+  const inv = (data && data.inv && typeof data.inv === 'object') ? data.inv : {};
+  const picks = { ...inv, choices: (inv.choices && typeof inv.choices === 'object') ? inv.choices : {}, secs: (inv.secs && typeof inv.secs === 'object') ? inv.secs : {} };
+  if (picks.tol == null) picks.tol = IMPORT_DEFAULTS.tol;
+  const plan = planImport(collapseInventory(rows), picks, jigSecCount(data));
+  const out = [];
+  plan.groups.forEach(g => out.push(jigRowSig(g.sec, '', g.lo, g.hi, g.label)));
+  plan.custom.forEach(k => out.push(jigRowSig(k.sec, k.kind, null, null, k.p.label)));
+  return out.sort().join('\n');
+}
 
 async function printXsec(){
   if (!S) return;
@@ -1541,17 +1580,17 @@ function choiceOf(inv, p){
  * sorted and swept from the narrowest: every width within `tol` of a group's
  * narrowest joins that group. Custom jigs never share.
  */
-function importSecOf(inv, p){
+function importSecOf(inv, p, nSec = S.sections.length){
   const s = inv.secs ? inv.secs[p.key] : 0;
-  return (s >= 0 && s < S.sections.length) ? s : 0;
+  return (s >= 0 && s < nSec) ? s : 0;
 }
-function planImport(parts, inv){
+function planImport(parts, inv, nSec = S.sections.length){
   const tolParsed = parseInches(inv.tol);
   const tol16 = tolParsed == null ? 16 : Math.max(0, tolParsed);
   const sized = [], custom = [], unreadable = [], missing = [], skipped = [];
   for (const p of parts){
     const c = choiceOf(inv, p);
-    const sec = importSecOf(inv, p);
+    const sec = importSecOf(inv, p, nSec);
     if (c.mode === 'skip'){ skipped.push(p); continue; }            // "No jig": left out on purpose
     if (c.mode === 'cnc'){ custom.push({ p, kind: 'cnc', sec }); continue; }
     let w;
