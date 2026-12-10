@@ -3276,13 +3276,16 @@ async function handleDeleteClassroomTask(id) {
 
 // ---------- Classroom notes per PHASE (2026-12-10) ----------
 // On a phased job the notes box of each classroom belongs to the phase on screen (user 2026-12-10: "make the classroom
-// notes per phase too"); a job without phases keeps its three boxes (projects.classroom_<n>_notes). General Notes stay
-// for the whole job. Stored without SQL in the shared settings table: key "cr_notes:<phaseId>:<n>", value
+// notes per phase too", then "make the general notes per phase too"); a job without phases keeps its boxes
+// (projects.classroom_<n>_notes, projects.cr_general_notes). The slots are the three classrooms and "g" = General
+// Notes. Stored without SQL in the shared settings table: key "cr_notes:<phaseId>:<n>", value
 // { text, project_number }; no row = empty. Test copies use their own keys. What a phased job had in a classroom's box
 // before stays where it is (projects.classroom_<n>_notes) and shows under the phase box, in amber, for as long as it
 // holds text - nothing is moved or deleted. Same idea as the Optimizer Hours phase notes.
 const CR_PHASE_NOTES_PREFIX = (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || /\/Weekly-test\//i.test(location.pathname))
     ? 'cr_notes_test:' : 'cr_notes:';
+const CR_NOTE_SLOTS = ['1', '2', '3', 'g'];     // the three classrooms + General Notes
+function crJobNotesBox(n) { return document.getElementById(n === 'g' ? 'pp-f-cr_general_notes' : `pp-f-classroom_${n}_notes`); }
 let crPhaseNotes = new Map();           // "<phaseId>:<n>" -> the text as stored
 let crPhaseNotesFor = null;             // the job the notes were read for (null = not read: the boxes stay closed to typing)
 let crPhaseNotesFailed = false;         // the last read failed
@@ -3293,7 +3296,7 @@ async function loadCrPhaseNotes() {
     const pn = currentProjectNumber;
     if (!pn || !currentPhasesEnabled || !currentPhases.length) return false;
     try {
-        const got = await loadSettingRows(currentPhases.flatMap(ph => ['1', '2', '3'].map(n => CR_PHASE_NOTES_PREFIX + ph.id + ':' + n)), { strict: true });
+        const got = await loadSettingRows(currentPhases.flatMap(ph => CR_NOTE_SLOTS.map(n => CR_PHASE_NOTES_PREFIX + ph.id + ':' + n)), { strict: true });
         if (currentProjectNumber !== pn) return false;
         crPhaseNotes = new Map([...got].map(([k, v]) => [k.slice(CR_PHASE_NOTES_PREFIX.length), String((v && v.text) || '')]));
         crPhaseNotesFor = pn;
@@ -3306,13 +3309,13 @@ async function loadCrPhaseNotes() {
     }
 }
 
-/** The notes boxes of the three classrooms: one per job, or the phase's own box on a phased job. */
+/** The notes boxes of the three classrooms and General Notes: one per job, or the phase's own box on a phased job. */
 function renderCrNotes() {
     const on = crPhasesOn();
     const meta = document.querySelector('.pp-cr-card--general .pp-cr-card-meta');
-    if (meta) meta.textContent = on ? 'Whole job: shared across all classrooms and all phases' : 'Shared across all classrooms';
-    for (const n of ['1', '2', '3']) {
-        const jobTa = document.getElementById(`pp-f-classroom_${n}_notes`);
+    if (meta) meta.textContent = on ? `${crPhaseName()}: this phase only · shared across its classrooms` : 'Shared across all classrooms';
+    for (const n of CR_NOTE_SLOTS) {
+        const jobTa = crJobNotesBox(n);
         if (!jobTa) continue;
         let wrap = document.getElementById(`pp-cr-phase-notes-wrap-${n}`);
         let jobLabel = document.getElementById(`pp-cr-job-notes-label-${n}`);
@@ -3320,7 +3323,10 @@ function renderCrNotes() {
             if (!on) continue;      // a job without phases: nothing is added to the page
             wrap = document.createElement('div');
             wrap.id = `pp-cr-phase-notes-wrap-${n}`; wrap.className = 'pp-cr-phase-notes'; wrap.hidden = true;
-            wrap.innerHTML = `<label class="pp-cr-notes-label" for="pp-cr-phase-notes-${n}">Notes &mdash; <span class="pp-cr-phase-notes-name"></span> <span class="pp-cr-tasks-scope">this phase only</span></label>
+            // General Notes: the card's own heading names the phase, so its box needs no label
+            wrap.innerHTML = n === 'g'
+                ? `<span class="pp-cr-phase-notes-name" hidden></span><textarea id="pp-cr-phase-notes-g" class="pp-cr-textarea" data-cr-phase-note="g" aria-label="General notes of this phase"></textarea>`
+                : `<label class="pp-cr-notes-label" for="pp-cr-phase-notes-${n}">Notes &mdash; <span class="pp-cr-phase-notes-name"></span> <span class="pp-cr-tasks-scope">this phase only</span></label>
                 <textarea id="pp-cr-phase-notes-${n}" class="pp-cr-textarea pp-cr-textarea--classroom" data-cr-phase-note="${n}"></textarea>`;
             jobTa.parentNode.insertBefore(wrap, jobTa);
             jobLabel = document.createElement('div');
@@ -3341,7 +3347,7 @@ function renderCrNotes() {
         wrap.querySelector('.pp-cr-phase-notes-name').textContent = name;
         const loaded = crPhaseNotesFor === currentProjectNumber;
         ta.disabled = !loaded;
-        ta.placeholder = loaded ? `Notes from Classroom ${n} for ${name}\u2026`
+        ta.placeholder = loaded ? (n === 'g' ? `General notes for ${name}\u2026` : `Notes from Classroom ${n} for ${name}\u2026`)
             : (crPhaseNotesFailed ? 'These notes could not be read just now. Open the tab again in a moment.' : 'Reading the notes\u2026');
         const want = crPhaseNoteDraft.has(key) ? crPhaseNoteDraft.get(key).text : (crPhaseNotes.get(key) || '');
         // never write over the box while it is being typed in for this same phase
@@ -11558,7 +11564,7 @@ function wireEvents() {
             if (e.target.matches('textarea[data-cr-phase-note]')) {
                 const key = e.target.dataset.noteKey;
                 if (key && crPhaseNoteTimers.has(key)) saveCrPhaseNote(key);
-            } else if (e.target.matches('.pp-cr-textarea--classroom') && crPhasesOn()) {
+            } else if (e.target.matches('.pp-cr-textarea') && crPhasesOn()) {
                 setTimeout(renderCrNotes, 0);       // an emptied "earlier notes" box leaves the page
             }
         });
@@ -15434,7 +15440,7 @@ async function handleDeleteProjectPhase(phaseId) {
         await deletePhase(phaseId);
         setSettingRow(OPT_PHASE_NOTES_PREFIX + phaseId, null).catch(() => { /* the row is read by nothing else */ });
         optPhaseNotes.delete(phaseId); optPhaseNoteDraft.delete(phaseId);
-        for (const n of ['1', '2', '3']) {      // the deleted phase's classroom notes
+        for (const n of CR_NOTE_SLOTS) {        // the deleted phase's classroom + general notes
             const key = phaseId + ':' + n;
             if (crPhaseNoteTimers.has(key)) { clearTimeout(crPhaseNoteTimers.get(key)); crPhaseNoteTimers.delete(key); }
             crPhaseNoteDraft.delete(key);
