@@ -5660,6 +5660,13 @@ body.pp-printing .pp-tab-panel[data-panel="batch-tickets"] { display: none !impo
 .pp-cr-task-phase:hover { border-color: #cbd5e1; }
 .pp-cr-task-phase:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 1px; }
 
+/* Classroom notes per PHASE (2026-12-10): the phase's own box, and under it (amber) what the job had before */
+.pp-cr-notes-label { display: block; margin: 0 0 6px; font-size: 12px; font-weight: 600; color: #475569; text-transform: uppercase; letter-spacing: .06em; }
+.pp-cr-phase-notes-name { color: var(--accent-primary, #4f46e5); }
+.pp-cr-job-notes-label { margin: 12px 0 6px; font-size: 12px; font-weight: 700; color: #92400e; text-transform: uppercase; letter-spacing: .06em; }
+.pp-cr-job-notes-label span { margin-left: 6px; font-weight: 600; text-transform: none; letter-spacing: 0; }
+.pp-cr-textarea--classroom.pp-cr-job-notes-old { min-height: 96px; background: #fffbeb; border-color: #fcd34d; }
+
 /* ---------- Phases section (Project Info) ---------- */
 .pp-phases-section .pp-section-title {
     margin-bottom: 8px;
