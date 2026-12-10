@@ -6317,8 +6317,18 @@ async function ciPmReady(castingId) {
     await msSet(castingId, 'Casting Inventory', MS.ORANGE, { note: ciNoteKeepMarks(castingId, CI_PM_NOTE), stamp: true });
     renderCastings();
 }
+const ciAdvancing = new Set();   // castings whose "ready" is being worked out: a second press is ignored
 async function ciAdvance(castingId) {
+    if (ciAdvancing.has(castingId)) return;
+    ciAdvancing.add(castingId);
+    try { await ciAdvanceNow(castingId); } finally { ciAdvancing.delete(castingId); }
+}
+async function ciAdvanceNow(castingId) {
     if (ciStatus(castingId) !== MS.ORANGE) return;   // nothing entered yet, or already ready
+    // 2026-12-10: a value typed a moment ago is still waiting to save (500 ms after the last keystroke). It is sent
+    // and waited for BEFORE the inventory locks: the lock used to refuse that save and the typed value was dropped.
+    await flushPendingSaves();
+    if (ciStatus(castingId) !== MS.ORANGE) return;
     // Jig List / Casting Layout that are orange "changed after printed" are judged once more with the inventory as
     // it is marked ready (2026-12-10): the same sheet -> green, and its mark moves with the rest below.
     const sameSheets = [];
