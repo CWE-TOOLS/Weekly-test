@@ -8,8 +8,8 @@
  *
  * Standard jobs render through services/batch-ticket-render.js — the very code the Project Portal prints with.
  * Special jobs (special-batching.js: Jane Street) render through their own page, loaded hidden, which exposes
- * window.jsbWeekTickets(). Printing stamps "Batching Sheets" on the Releasability Board exactly as the portal does:
- * green, or orange with the inventory marker when the Casting Inventory was not final.
+ * window.jsbWeekTickets(). Printing does NOT touch the Releasability Board (2026-12-10): it only records, for the
+ * weekly, that the shop has these tickets (utils/week-batch-track.js).
  *
  * @module pages/week-batch/week-batch-page
  */
@@ -20,15 +20,14 @@ import { loadColorLogsForProject } from '../../services/color-log-service.js';
 import { loadBatchTicketsForCastings, saveBatchTicketForCasting } from '../../services/batch-ticket-service.js';
 import { loadAllComponentsForProject } from '../../services/tracking-service.js';
 import { loadAllInventoryForProject } from '../../services/inventory-service.js';
-import { loadMilestonesForProjects, saveMilestone } from '../../services/milestones-service.js';
+import { loadMilestonesForProjects } from '../../services/milestones-service.js';
 import { MS, milestonesApply } from '../../config/milestones-config.js';
 import { getSpecialBatching } from '../../config/special-batching.js';
 import { buildTicketPages, batchTotalsRows, sumTotalsRows, renderTotalsTable, BATCH_PRINT_CSS, SLUMP_TARGET_DEFAULTS, clampSlumpTarget, staleVerdict, activeColorLogFor, leftOverTicket, inventoryTotalsFor, BT_IMPORT_META } from '../../services/batch-ticket-render.js?v=20261125-1';
-import { EARLY_PRINT_NOTE, invEarlyMarksRows, withInvMark, printRebase } from '../../services/inventory-marks.js?v=20261124-4';
 import { escapeHtml } from '../../utils/security-utils.js';
 import { loadSettingRows } from '../../services/schedule-service.js';
 import { loadBatchRules, rulesSizing } from '../../services/batch-rules.js?v=20261125-1';
-import { LAYOUT_DAYS_PREFIX, resolveLayoutDays, layoutDaysSplit, castDayDates, inventoryRowsOfDay, batchDaysStamp, isBatchDaysNote, batchDaysPrinted, batchDaysChanged } from '../../utils/layout-days.js?v=20261203-1';
+import { LAYOUT_DAYS_PREFIX, resolveLayoutDays, layoutDaysSplit, castDayDates, inventoryRowsOfDay } from '../../utils/layout-days.js?v=20261203-1';
 import { loadWeekBatch, weekPrintedAt, shopNeeds, recordWeekPrints, shortStamp } from '../../utils/week-batch-track.js?v=20261210-1';
 import { logger } from '../../utils/logger.js';
 
@@ -320,67 +319,14 @@ function render(results) {
         + (printable.some(r => r.wbNeed) ? ` · <span class="wb-bad">${printable.filter(r => r.wbNeed).length} REPLACE the shop's tickets</span>` : '')
         + (stale.length ? (S.importTried ? ` · <span class="wb-bad">${stale.length} BATCHING OUT OF DATE</span>` : ` · <span class="wb-warn">${stale.length} brought up to date when you press Print</span>`) : '')
         + (missing.length ? ` · <span class="wb-warn">${missing.length} without tickets</span>` : '')
-        + (notFinal.length ? ` · <span class="wb-warn">${notFinal.length} printed before the Casting Inventory is final (orange on the board)</span>` : '');
+        + (notFinal.length ? ` · <span class="wb-warn">${notFinal.length} printed before the Casting Inventory is final</span>` : '');
     $('wb-print').disabled = !printable.length;
 }
 
-// ---- print + stamps ----------------------------------------------------------------------------------------------
-async function stampPrinted() {
-    if (S.stamped) return;
-    S.stamped = true;
-    const now = new Date().toISOString();
-    let n = 0;
-    const stamped = new Set();
-    // The board as it is NOW (an import a moment ago may have moved it).
-    try { S.ms = await loadMilestonesForProjects([...new Set((S.results || []).map(r => r.projectNumber))]); } catch (_) { /* the rows read when the page was built */ }
-    for (const r of (S.results || []).filter(r => r.pages && r.casting && r.onBoard)) {
-        if (stamped.has(r.casting.id)) continue;      // a casting split over its cast days is on the list once per day
-        stamped.add(r.casting.id);
-        // A REPRINT from the weekly never touches the board (user 2026-12-10): Batching Sheets turns green only when
-        // the portal prints the job folder's copy. The weekly stamps a FIRST print only: a cell with nothing on it
-        // yet, or (casting printed day by day) the days the board says are not printed yet.
-        const prevRow = S.ms?.byCasting.get(r.casting.id)?.get('Batching Sheets') || null;
-        const prevNote = String(prevRow?.note || '').replace(/\s*\[inv:[^\]]+\]$/, '');
-        const neverPrinted = !prevRow || prevRow.status === MS.RED;
-        const dayByDay = !!(r.split && prevRow && prevRow.status === MS.ORANGE && isBatchDaysNote(prevNote));
-        if (!neverPrinted && !dayByDay) continue;
-        // Split over its cast days: green only when every day that casts pieces has been printed (here or before);
-        // until then orange, and the note on the board says which day is printed and which is not.
-        if (r.split) {
-            let printed = (S.results || []).filter(x => x.pages && x.casting && x.casting.id === r.casting.id && x.split).map(x => x.split.n);
-            if (dayByDay) {
-                // only days the board has as NOT printed yet: a printed or a CHANGED day is a reprint, left to the portal
-                printed = printed.filter(n => !batchDaysPrinted(prevNote).includes(n) && !batchDaysChanged(prevNote).includes(n));
-                if (!printed.length) continue;
-            }
-            const needed = Array.from({ length: r.split.of }, (_, i) => i + 1).filter(n => inventoryRowsOfDay(r.invRows, r.split.cfg, r.split.of, n).length > 0);
-            const tks = S.projects.get(r.projectNumber)?.tickets?.get(r.casting.id) || [];
-            const unbatched = needed.filter(n => !tks.some(tk => (parseInt(tk.castDay, 10) > 1 ? parseInt(tk.castDay, 10) : 1) === n && parseFloat(tk.cuFt) > 0 && !leftOverTicket(tk, inventoryRowsOfDay(r.invRows, r.split.cfg, r.split.of, n))));
-            const partial = batchDaysStamp(needed, printed, S.ms?.byCasting.get(r.casting.id)?.get('Batching Sheets') || null, unbatched);
-            if (partial) {
-                try { await saveMilestone({ projectNumber: r.projectNumber, castingId: r.casting.id, milestone: 'Batching Sheets', status: MS.ORANGE, locked: false, note: partial, stampedAt: now }); n++; }
-                catch (err) { logger.error('[week-batch] stamp failed', r.projectNumber, r.castingNumber, err); }
-                continue;
-            }
-        }
-        try {
-            await saveMilestone({
-                projectNumber: r.projectNumber, castingId: r.casting.id, milestone: 'Batching Sheets',
-                status: r.ciFinal ? MS.GREEN : MS.ORANGE, locked: false,
-                note: r.ciFinal ? null : withInvMark(EARLY_PRINT_NOTE, invEarlyMarksRows(r.invRows, 'Batching Sheets')),
-                stampedAt: now
-            });
-            n++;
-            // Printed from a final inventory: these tickets are what the lock compares with from here on (2026-11-24;
-            // the same as the portal's own print). Only written when the tickets were out of date before this print.
-            const ci = r.ciFinal ? S.ms?.byCasting.get(r.casting.id)?.get('Casting Inventory') : null;
-            const ciNote = ci ? printRebase(ci.note, r.invRows, 'Batching Sheets') : null;
-            if (ciNote) await saveMilestone({ projectNumber: r.projectNumber, castingId: r.casting.id, milestone: 'Casting Inventory', status: ci.status, locked: !!ci.locked, note: ciNote, stampedAt: ci.stamped_at ?? null });
-        } catch (err) { logger.error('[week-batch] stamp failed', r.projectNumber, r.castingNumber, err); }
-    }
-    S.boardStatus = n ? `Printed — "Batching Sheets" stamped on the board for ${n} casting${n === 1 ? '' : 's'}.` : 'Printed.';
-    $('wb-status').textContent = S.boardStatus;
-}
+// ---- print ---------------------------------------------------------------------------------------------------------
+// The weekly NEVER touches the Releasability Board (user 2026-12-10): a print from the weekly goes to the shop, a
+// print from the portal goes into the job folder for record, and only that one turns "Batching Sheets" green.
+// (Until 2026-12-10 this page stamped the board after every print.)
 
 /**
  * The shop's side (2026-12-10): the print is taken as done (the browser cannot tell a print from a cancel; a print
@@ -391,7 +337,7 @@ async function recordForShop() {
     const lines = (S.results || []).filter(r => r.pages && r.casting);
     if (!lines.length) return;
     const keep = lines.filter(r => r.wbNeed && r.stale?.verdict === 'changed');
-    const board = S.boardStatus || 'Printed.';
+    const board = 'Printed.';
     try {
         const res = await recordWeekPrints(lines.map(r => ({ castingId: r.casting.id, day: r.split ? r.split.n : 1, of: r.split ? r.split.of : 1, split: !!r.split, clear: r.stale?.verdict !== 'changed' })));
         S.shopRecorded = true;
@@ -452,12 +398,10 @@ function wire() {
         const stale = (S.results || []).filter(r => r.pages && r.stale?.verdict === 'changed');
         if (stale.length && !window.confirm(`BATCHING OUT OF DATE for: ${stale.map(r => r.projectNumber + ' cast ' + r.castingNumber).join(', ')}.\n\nThese tickets could not be brought up to date by themselves (usually a piece in the Casting Inventory has no Cu Ft or no FF Sq Ft yet). Tell the project manager.\n\nOK = print the OLD tickets anyway (the warning stays on the weekly).   Cancel = go back.`)) return;
         const notFinal = (S.results || []).filter(r => r.pages && r.onBoard && !r.ciFinal);
-        if (notFinal.length && !window.confirm(`Casting Inventory is not final for: ${notFinal.map(r => r.projectNumber + ' cast ' + r.castingNumber).join(', ')}.\n\nThese tickets would be printed from an inventory engineering has not marked ready. They go ORANGE on the Releasability Board until it is.\n\nOK = print anyway.   Cancel = go back.`)) return;
-        S.stamped = false;
+        if (notFinal.length && !window.confirm(`Casting Inventory is not final for: ${notFinal.map(r => r.projectNumber + ' cast ' + r.castingNumber).join(', ')}.\n\nThese tickets would be printed from an inventory engineering has not marked ready: it may still change. If it does, the weekly will say NEEDS NEW BATCH TICKETS.\n\nOK = print anyway.   Cancel = go back.`)) return;
         window.print();
     });
     window.addEventListener('afterprint', async () => {
-        await stampPrinted();
         await recordForShop();
     });
 }

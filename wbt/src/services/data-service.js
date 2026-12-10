@@ -775,9 +775,10 @@ export async function enrichTasksWithPieces(tasks) {
                 if (shopNeeds(wbNeed, weekBatch.printed.get(id), wbDay, wbSplit) && isoOf(t.date) >= wbToday) {
                     t.batchShopNeed = true;
                     t.batchShopNeedAt = wbNeed.at;
-                } else if (wbPrinted && t.batchPrintState === 'reprint') {
-                    // the weekly printed this day and nothing changed since: the shop holds the right tickets. The
-                    // board is still orange only because the job folder's copy is not reprinted in the portal yet.
+                } else if (wbPrinted && t.batchPrintState) {
+                    // the weekly printed this day and nothing changed since: the shop holds the right tickets. What
+                    // the board still says ("not printed yet" / "changed, print again") is about the job folder's
+                    // copy, printed in the portal: the weekly never touches the board (user 2026-12-10).
                     delete t.batchPrintState;
                 }
             }
