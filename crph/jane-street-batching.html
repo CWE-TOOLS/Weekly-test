@@ -2227,6 +2227,24 @@ window.jsbWeekTickets = async (ids, printedOn = new Date(), castDates = {}) => {
                  reason: pages ? null : (leftOver ? 'the only batched ticket is in a color no piece of this casting has any more' : (tickets.length ? 'no batches (cu ft or color log sand missing)' : 'no batch ticket')) };
     });
 };
+// Week batch print (2026-12-10): before printing, the weekly brings out-of-date tickets up to the Casting Inventory
+// (the same import as the button on this page: only Total Cu Ft and Face Sq Ft change).
+window.jsbWeekImport = async (ids) => {
+    await bootReady;
+    const out = [];
+    for (const id of ids || []) {
+        if (reprintCheck(id) !== 'changed') continue;
+        const saves = [];
+        for (const tk of printList(id)) {
+            if (String(tk.cuFt ?? '').trim() === '') continue;
+            const res = importIntoTicket(id, tk);
+            if (res.saved) saves.push(res.saved);
+        }
+        await Promise.all(saves);
+        if (saves.length) out.push(id);
+    }
+    return out;
+};
 boot();
 </script>
 </body>

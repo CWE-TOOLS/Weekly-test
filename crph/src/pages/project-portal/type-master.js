@@ -49,6 +49,7 @@
 
 import { initializeSupabase, getSupabaseClient } from '../../services/supabase-service.js';
 import { logger } from '../../utils/logger.js';
+import { pieceWeight, logFor, fmtLb, fmtLbTotal, weightTip } from '../../utils/approx-weight.js?v=20261210-1';
 
 const TABLE = 'plant_schedule_settings';
 /** The test site keeps its lists under its own key so a trial never becomes a real job's master list. */
@@ -386,6 +387,53 @@ function projSumHtml(list) {
         + (missing ? ` ${plural(missing, 'type')} without a Width, a Length or a Qty ${missing === 1 ? 'is' : 'are'} not counted yet.` : '');
     return `<span class="pp-tm-projsum${missing ? ' pp-tm-projsum-warn' : ''}" title="${esc(tip)}">projected ${round2(total).toLocaleString()} sq ft${missing ? ' \u26A0 incomplete' : ''}</span>`;
 }
+// ---------- Approx. weight (2026-12-10) ----------
+// One piece = the type's Cu Ft x the weight of a cubic foot of its mix (src/utils/approx-weight.js), nearest half
+// pound; the title adds each type x its Qty. Worked out on screen, never stored.
+let cuFtCache = null;
+/**
+ * The Cu Ft a type weighs with when a row has none of its own: the master list's, else the one value the casting
+ * rows of that type agree on (the same rule as "Fill blanks from master"). Read-only; nothing is filled in.
+ * @returns {{value:number, from:'master'|'castings'}|null}
+ */
+export function typeMasterCuFt(type) {
+    if (!ctx || blank(type)) return null;
+    if (!cuFtCache) { cuFtCache = new Map(); setTimeout(() => { cuFtCache = null; }, 0); }
+    let k = null;
+    try { k = knownValue(type, 'cu_ft', cuFtCache); } catch { k = null; }
+    return k && !k.differ && Number(k.value) > 0 ? { value: Number(k.value), from: k.from } : null;
+}
+/** @returns {(object & {borrowed:string})|null} */
+function weightOf(e) {
+    const own = Number(e?.cu_ft) > 0, lent = own ? null : typeMasterCuFt(e?.type);
+    const w = pieceWeight(own ? e.cu_ft : lent?.value, logFor(ctx?.colorLogs?.() || [], e?.color_log_id));
+    return w ? { ...w, borrowed: own ? '' : 'castings' } : null;
+}
+function weightHtml(e) {
+    const w = weightOf(e);
+    if (!w) return `<span class="pp-tm-wt pp-tm-wt-none" data-tm-wt title="${esc(weightTip(null))}">&mdash;</span>`;
+    const qty = parseInt(e.qty, 10) || 0;
+    return `<span class="pp-tm-wt${w.borrowed ? ' pp-tm-wt-lent' : ''}" data-tm-wt title="${esc(weightTip(w, qty > 0 ? qty : null, w.borrowed))}">${fmtLb(w.each)}<span class="pp-wt-unit">&nbsp;lb</span></span>`;
+}
+/** The whole list: each type's weight x its Qty. With no list yet, the casting rows added up instead. */
+function weightSumHtml(list) {
+    let total = 0, missing = 0, n = 0, tip;
+    if (list.length) {
+        for (const e of list) { const w = weightOf(e), qty = parseInt(e.qty, 10) || 0; n++; if (w && qty > 0) total += w.each * qty; else missing++; }
+        tip = `Approx. weight of the whole ${scopeWord()}: each type's weight x its Qty on this list, added up. Concrete only, as cast.`
+            + (missing ? ` ${plural(missing, 'type')} without a Cu Ft or a Qty ${missing === 1 ? 'is' : 'are'} not counted yet.` : '');
+    } else if (ctx) {
+        for (const c of ctx.castings()) for (const r of ctx.inventoryOf(c.id)) {
+            const w = pieceWeight(Number(r.cu_ft) > 0 ? r.cu_ft : typeMasterCuFt(r.type)?.value, logFor(ctx.colorLogs?.() || [], r.color_log_id));
+            const units = (parseInt(r.quantity, 10) || 0) + (parseInt(r.extras, 10) || 0);
+            n++; if (w) total += w.each * units; else missing++;
+        }
+        tip = `Approx. weight of the whole ${scopeWord()}: every casting row added up, its weight x (Qty + Extras). Concrete only, as cast.`
+            + (missing ? ` ${plural(missing, 'row')} without a Cu Ft ${missing === 1 ? 'is' : 'are'} not counted yet.` : '');
+    }
+    if (!n || missing === n) return '';
+    return `<span class="pp-tm-wtsum${missing ? ' pp-tm-wtsum-warn' : ''}" title="${esc(tip)}">approx ${fmtLbTotal(total)} lb${missing ? ' \u26A0 incomplete' : ''}</span>`;
+}
 /**
  * The violet bubble on the title line (2026-11-19): the ACTUAL volume and face area of the whole job, added up
  * over every casting row the same way each casting's own bubble does (value x (Qty + Extras)). Remake rows are
@@ -442,6 +490,7 @@ function rowHtml(e) {
         ${inp('width', 'type="text"', 'Width')}
         ${inp('length', 'type="text"', 'Length')}
         ${projHtml(e)}
+        ${weightHtml(e)}
         ${color}
         ${inp('cu_ft', 'type="number" step="any" min="0"', '0')}
         ${inp('ff_sq_ft', 'type="number" step="any" min="0"', '0')}
@@ -453,7 +502,7 @@ function rowHtml(e) {
 }
 function summaryHtml() {
     const list = named();
-    if (!list.length) return '<span class="pp-tm-sum">not started</span>' + actualSumHtml();
+    if (!list.length) return '<span class="pp-tm-sum">not started</span>' + actualSumHtml() + weightSumHtml(list);
     let required = 0, placed = 0, over = 0, noTotal = 0;
     for (const e of list) {
         const u = usage(e.type);
@@ -465,6 +514,7 @@ function summaryHtml() {
     return `<span class="pp-tm-sum">${plural(list.length, 'type')} · <b>${required}</b> required · ${placed} in castings · ${left ? `<b>${left}</b> left to place` : 'all placed'}</span>`
         + actualSumHtml()
         + projSumHtml(list)
+        + weightSumHtml(list)
         + (idle.length ? `<span class="pp-tm-flag pp-tm-flag-unplaced" title="${esc(idle.map(e => e.type).join(', '))}">${plural(idle.length, 'type')} not in any casting yet</span>` : '')
         + (over ? `<span class="pp-tm-flag pp-tm-flag-over">${plural(over, 'type')} over the total</span>` : '')
         + (noTotal ? `<span class="pp-tm-flag">${plural(noTotal, 'type')} without a total</span>` : '')
@@ -485,7 +535,7 @@ export function renderTypeMaster() {
     const body = !isOpen ? '' : `
         <div class="pp-tm-body">
             ${types.length ? '' : `<p class="pp-tm-hint">Enter every type of this ${scopeWord()} with the total quantity the ${scopeWord()} needs. <b>Type</b> and <b>Qty</b> are enough: the other boxes can be filled in later, here or in a casting. Once a type is on the list, the castings pick their types from it and a type can no longer go past its total by accident.</p>`}
-            ${types.length ? `<div class="pp-tm-row pp-tm-headrow"><span><input type="checkbox" class="pp-tm-tick" data-tm-tickall title="Tick every type / clear the ticks" aria-label="Tick every type"></span><span>Type</span><span>Qty</span><span>Description</span><span>Width</span><span>Length</span><span title="Projected square feet: Width x Length (inches) / 144 x Qty. Worked out by itself, nothing to type.">Proj Sq Ft</span><span>Color</span><span>Cu Ft</span><span>FF Sq Ft</span><span title="Length of the part named BASE in the type's form, in inches. Typed here or sent from Fusion by the Cubic Calculator. Master list only.">Base L</span><span title="Width of the part named BASE in the type's form, in inches. Typed here or sent from Fusion by the Cubic Calculator. Master list only.">Base W</span><span>In the castings</span><span></span></div>` : ''}
+            ${types.length ? `<div class="pp-tm-row pp-tm-headrow"><span><input type="checkbox" class="pp-tm-tick" data-tm-tickall title="Tick every type / clear the ticks" aria-label="Tick every type"></span><span>Type</span><span>Qty</span><span>Description</span><span>Width</span><span>Length</span><span title="Projected square feet: Width x Length (inches) / 144 x Qty. Worked out by itself, nothing to type.">Proj Sq Ft</span><span title="Approximate weight of ONE piece of the type, in pounds (to the nearest half pound). Worked out by itself: Cu Ft x the weight of a cubic foot of its mix, from its colour log.">Approx Lb</span><span>Color</span><span>Cu Ft</span><span>FF Sq Ft</span><span title="Length of the part named BASE in the type's form, in inches. Typed here or sent from Fusion by the Cubic Calculator. Master list only.">Base L</span><span title="Width of the part named BASE in the type's form, in inches. Typed here or sent from Fusion by the Cubic Calculator. Master list only.">Base W</span><span>In the castings</span><span></span></div>` : ''}
             ${shown().map(rowHtml).join('')}
             <div class="pp-tm-tickbar" data-tm-tickbar hidden></div>
             <div class="pp-tm-actions">
@@ -587,6 +637,8 @@ export function refreshTypeMasterStatus() {
         if (st) st.innerHTML = statusHtml(e);
         const pr = row.querySelector('[data-tm-proj]');
         if (pr) pr.outerHTML = projHtml(e);
+        const wt = row.querySelector('[data-tm-wt]');
+        if (wt) wt.outerHTML = weightHtml(e);
         row.classList.toggle('pp-tm-row-unplaced', unplaced(e));
         for (const f of SYNC_FIELDS) {
             const el = row.querySelector(`[data-tm-field="${f}"]`);

@@ -36,6 +36,7 @@ import { loadColorLogsForProjects } from './color-log-service.js';
 import { buildBatchPlan, getColorLogSandLbs, roundSig } from '../utils/batch-calc.js';
 import { loadMilestonesForProjects, parseLayoutCondition } from './milestones-service.js';
 import { getSpecialBatching } from '../config/special-batching.js';
+import { loadWeekBatch, weekPrintedAt, shopNeeds } from '../utils/week-batch-track.js?v=20261210-1';
 import { parseDate } from '../utils/date-utils.js';
 import { loadSettingRows } from './schedule-service.js';
 import { loadBatchRulesMap, rulesSizing } from './batch-rules.js';
@@ -508,12 +509,14 @@ export async function enrichTasksWithPieces(tasks) {
         // total). Batch tickets + color logs load in parallel — they feed the
         // color-log-title / batch-count enrichment below.
         // batchRulesByProject (2026-11-25): jobs with their own batching rules (portal: Batch Tickets, Job Batching)
-        const [inventoryByCasting, ticketsByCasting, colorLogsByProject, batchRulesByProject, milestones] = await Promise.all([
+        // weekBatch (2026-12-10): what the weekly printed for the shop, and which castings' batching changed since
+        const [inventoryByCasting, ticketsByCasting, colorLogsByProject, batchRulesByProject, milestones, weekBatch] = await Promise.all([
             loadAllInventoryForProject([...referencedIds]),
             loadBatchTicketsForCastings([...referencedIds]),
             loadColorLogsForProjects(projectNumbers),
             loadBatchRulesMap(projectNumbers).catch(err => { logger.error('[data-service] batch rules load failed (non-fatal):', err); return new Map(); }),
-            loadMilestonesForProjects(projectNumbers).catch(err => { logger.error('[data-service] milestones load failed (non-fatal):', err); return { byCasting: new Map(), touched: new Set() }; })
+            loadMilestonesForProjects(projectNumbers).catch(err => { logger.error('[data-service] milestones load failed (non-fatal):', err); return { byCasting: new Map(), touched: new Set() }; }),
+            loadWeekBatch([...referencedIds]).catch(err => { logger.error('[data-service] week batch records load failed (non-fatal):', err); return { printed: new Map(), need: new Map() }; })
         ]);
         // Per-casting inventory summary (2026-10-21): the portal's title-block line
         // "N types · pcs · cu ft · ff sq ft" plus the pieces per type (qty + extras), in inventory order.
@@ -547,6 +550,9 @@ export async function enrichTasksWithPieces(tasks) {
         // whole inventory on every day. DEMOLD MIMICS CAST: the n-th Demold day carries what Cast day n cast; when
         // Demold has fewer days than Cast, its last day carries the rest.
         const isoOf = (v) => { const d = parseDate(v); return d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : ''; };
+        const wbToday = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+        // the end of NEXT week (its Sunday): "not printed for the shop yet" is shown for this week and next week only
+        const wbWindowEnd = (() => { const d = new Date(); d.setDate(d.getDate() - ((d.getDay() + 6) % 7) + 13); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
         const castDatesById = new Map();          // casting id -> its Cast days, sorted
         const demoldDatesById = new Map();        // casting id -> its Demold days, sorted
         for (const t of linked) {
@@ -619,7 +625,7 @@ export async function enrichTasksWithPieces(tasks) {
             if (!milestones.touched.has(String(project || '').trim())) continue;
             const row = milestones.byCasting.get(castingId)?.get('Batching Sheets') || null;
             if (!row || row.status === 'red') batchPrintById.set(castingId, 'unprinted');
-            else if (row.status === 'orange' && row.note === INV_CHANGED_NOTE) batchPrintById.set(castingId, 'reprint');
+            else if (row.status === 'orange' && (row.note === INV_CHANGED_NOTE || row.note === 'Batch tickets changed after this was printed — print it again')) batchPrintById.set(castingId, 'reprint');
             else if (row.status === 'orange' && isBatchDaysNote(row.note)) {
                 batchPrintedDaysById.set(castingId, new Set(batchDaysPrinted(row.note)));
                 const changed = batchDaysChanged(row.note);
@@ -760,6 +766,29 @@ export async function enrichTasksWithPieces(tasks) {
             // batch tickets printed for some cast days only: the card of a day that is not printed yet says so
             // (a day whose tickets changed after printing says "print again"; the other days of the casting say nothing)
             if (cardDay > 0 && batchPrintedDaysById.has(id) && !batchPrintedDaysById.get(id).has(cardDay)) t.batchPrintState = batchChangedDaysById.get(id)?.has(cardDay) ? 'reprint' : 'unprinted';
+            // What the SHOP holds (2026-12-10): the weekly printed this card's tickets and the batching changed after
+            // that -> NEEDS NEW BATCH TICKETS until they are printed from the weekly again. Not on days already cast.
+            if (id && t.department === 'Cast') {
+                const wbSplit = cardDay > 0, wbDay = wbSplit ? cardDay : 1;
+                const wbPrinted = weekPrintedAt(weekBatch.printed.get(id), wbDay);
+                if (wbPrinted) t.weekBatchPrintedAt = wbPrinted;
+                if (wbSplit) { t.castSplitDay = cardDay; t.castSplitOf = (castDatesById.get(id) || []).length; }
+                const wbNeed = weekBatch.need.get(id);
+                if (shopNeeds(wbNeed, weekBatch.printed.get(id), wbDay, wbSplit) && isoOf(t.date) >= wbToday) {
+                    t.batchShopNeed = true;
+                    t.batchShopNeedAt = wbNeed.at;
+                } else if (wbPrinted && t.batchPrintState) {
+                    // the weekly printed this day and nothing changed since: the shop holds the right tickets. What
+                    // the board still says ("not printed yet" / "changed, print again") is about the job folder's
+                    // copy, printed in the portal: the weekly never touches the board (user 2026-12-10).
+                    delete t.batchPrintState;
+                } else if (!wbPrinted && isoOf(t.date) >= wbToday && isoOf(t.date) <= wbWindowEnd) {
+                    // casts this week or next week and the weekly has no print of it: a reminder that the week is
+                    // not printed yet (user 2026-12-10). A different look from the orange layer: that one means the
+                    // shop holds WRONG tickets, this one means it holds none.
+                    t.batchShopUnprinted = true;
+                }
+            }
             const wholeInfo = (id && t.department === 'Cast') ? batchInfoById.get(id) : undefined;
             const dayInfo = cardDay > 0 ? batchInfoByDay.get(id).get(cardDay) : null;
             // a day nobody has batched yet: the casting's colour and method, and no batch count

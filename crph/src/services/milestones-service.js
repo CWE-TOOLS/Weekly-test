@@ -14,6 +14,7 @@
 
 import { initializeSupabase, getSupabaseClient, sendRefreshSignal } from './supabase-service.js';
 import { logger } from '../utils/logger.js';
+import { recordShopNeed } from '../utils/week-batch-track.js?v=20261210-1';
 
 const TABLE = 'casting_milestones';
 let migrationPending = false;
@@ -200,6 +201,10 @@ export async function saveMilestone(m) {
         throw error;
     }
     migrationPending = false;
+    // The shop's side (2026-12-10): "printed, then the batching changed" is remembered for the weekly, where it stays
+    // until the tickets are printed again FROM THE WEEKLY (a reprint in the portal only turns this cell green).
+    // Never fails the save; does nothing for any other cell or note.
+    if (row.milestone === 'Batching Sheets') { try { await recordShopNeed(row.casting_id, row.status, row.note); } catch { /* best effort */ } }
     // Open Releasability Boards refresh themselves on this signal (the weekly ignores it).
     try { await sendRefreshSignal({ action: 'releasability_status_updated', milestone: m.milestone, castingId: m.castingId }); } catch { /* best effort */ }
     return data || row;

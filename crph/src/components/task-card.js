@@ -210,6 +210,32 @@ export function createTaskCard(task, rowClass, isEditingUnlocked) {
         appendBand('task-batch-print', batchPrintText(task.batchPrintState));
     }
 
+    // The shop's tickets are out of date (2026-12-10): the batching changed after the weekly printed them. An orange
+    // see-through layer over the WHOLE card with the warning in red, readable from across the shop; a click opens
+    // the week print pop-up with this casting ticked (features/week-batch/week-batch-picker.js). The card's own
+    // content stays visible underneath (nothing is hidden or folded).
+    if (task.batchShopNeed) {
+        card.classList.add('task-shop-need');
+        const layer = document.createElement('div');
+        layer.className = 'task-shop-need-layer';
+        layer.dataset.shopNeed = `${String(task.projectNumber || '').trim()}|${String(task.castingNumber || '').trim()}`;
+        layer.title = 'The batching changed after these tickets were printed for the shop. Click to print the new tickets.';
+        const label = document.createElement('span');
+        label.className = 'task-shop-need-text';
+        label.textContent = 'NEEDS NEW BATCH TICKETS';
+        layer.appendChild(label);
+        card.appendChild(layer);
+    } else if (task.batchShopUnprinted) {
+        // Casts this week or next week and nobody printed its tickets from the weekly yet: a band across the top of
+        // the card (2026-12-10). A click opens the week print pop-up.
+        const band = document.createElement('div');
+        band.className = 'task-shop-unprinted';
+        band.dataset.shopNeed = `${String(task.projectNumber || '').trim()}|${String(task.castingNumber || '').trim()}`;
+        band.title = 'These batch tickets have not been printed for the shop yet. Click to print.';
+        band.textContent = 'NOT PRINTED FOR THE SHOP YET';
+        card.insertBefore(band, card.firstChild);
+    }
+
     // Task description
     const descDiv = document.createElement('div');
     descDiv.className = 'task-description';

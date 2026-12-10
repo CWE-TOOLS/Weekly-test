@@ -42,6 +42,16 @@ async function getClient() {
     return client;
 }
 
+/** After a save: printed tickets that now come out different go "print again" on the board and the weekly
+ *  (utils/batch-change-watch.js, 2026-12-10). Never fails the save. */
+async function batchWatch(fn, ...args) {
+    try { const m = await import('../utils/batch-change-watch.js?v=20261210-1'); return await m[fn](...args); }
+    catch (err) { logger.warn('[batch-change-watch] not run:', err); return null; }
+}
+async function rowBefore(client, id) {
+    try { const { data } = await client.from(TABLE).select('*').eq('id', id).maybeSingle(); return data || null; } catch { return null; }
+}
+
 function toDb(formObj) {
     const out = {};
     for (const [formKey, dbKey] of Object.entries(FORM_TO_DB)) {
@@ -144,6 +154,7 @@ export async function deleteBatchTicket(id) {
     const client = await getClient();
     if (!client) throw new Error('Supabase client unavailable');
 
+    const before = await rowBefore(client, id);
     const { error } = await client
         .from(TABLE)
         .delete()
@@ -153,6 +164,7 @@ export async function deleteBatchTicket(id) {
         logger.error('[batch-ticket] delete error:', error);
         throw error;
     }
+    if (before) await batchWatch('ticketChanged', before, null);
 }
 
 /**
@@ -170,6 +182,7 @@ export async function saveBatchTicketForCasting(castingId, formObj) {
     payload.casting_id = castingId;
 
     let row;
+    const before = formObj.id ? await rowBefore(client, formObj.id) : null;
     if (formObj.id) {
         const { data, error } = await client
             .from(TABLE)
@@ -194,5 +207,6 @@ export async function saveBatchTicketForCasting(castingId, formObj) {
         }
         row = data;
     }
+    if (row) await batchWatch('ticketChanged', before, row);
     return rowToForm(row);
 }

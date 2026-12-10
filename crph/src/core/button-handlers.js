@@ -11,7 +11,7 @@
  * @modifies Attaches event listeners to buttons and document
  */
 
-import { castDayDates } from '../utils/layout-days.js';
+import { initWeekBatchPicker } from '../features/week-batch/week-batch-picker.js?v=20261210-2';
 import * as state from './state.js';
 import * as errorHandler from './error-handler.js';
 import * as supabaseService from '../services/supabase-service.js';
@@ -83,54 +83,10 @@ export function initializeButtonHandlers() {
         });
     }
 
-    // Batch tickets for the week on screen (user 2026-10-30): hand the week's Cast cards to week-batch-print.html
-    const weekBatchBtn = document.getElementById('week-batch-btn');
-    if (weekBatchBtn) {
-        weekBatchBtn.addEventListener('click', () => {
-            const monday = state.getCurrentWeekDate();
-            if (!monday) return;
-            const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-            const start = new Date(monday); start.setHours(0, 0, 0, 0);
-            const end = new Date(start); end.setDate(end.getDate() + 6); end.setHours(23, 59, 59, 999);
-            const items = [];
-            const mdy = (t) => /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(t.date || '').trim());
-            const isoOf = (m) => `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
-            // Cast days (2026-11-20): every Cast card of a casting, in any week, numbers its cast days (Day n = the
-            // card's staging day). The list stays ONE line per casting, exactly as before; a casting with 2+ cast
-            // days also carries its days that fall in this week, and the print page prints a casting that is split
-            // over its cast days once per day (each day's own tickets).
-            const cardsBy = new Map();
-            for (const t of state.getAllTasks()) {
-                if (t.isManual || String(t.department || '') !== 'Cast') continue;
-                const m = mdy(t);
-                const pn = String(t.projectNumber || '').trim(), cn = String(t.castingNumber || '').trim();
-                if (!m || !pn || !cn) continue;
-                if (!cardsBy.has(pn + '|' + cn)) cardsBy.set(pn + '|' + cn, []);
-                cardsBy.get(pn + '|' + cn).push({ iso: isoOf(m), day: t.castingDayNumber });
-            }
-            for (const t of state.getAllTasks()) {
-                if (t.isManual || String(t.department || '') !== 'Cast') continue;
-                const m = mdy(t);
-                if (!m) continue;
-                const d = new Date(Number(m[3]), Number(m[1]) - 1, Number(m[2]));
-                if (d < start || d > end) continue;
-                const pn = String(t.projectNumber || '').trim(), cn = String(t.castingNumber || '').trim();
-                if (!pn || !cn || items.some(i => i.projectNumber === pn && i.castingNumber === cn)) continue;
-                const item = { projectNumber: pn, castingNumber: cn, date: t.date, projectName: t.resolvedProjectName || t.project || '' };
-                const all = castDayDates(cardsBy.get(pn + '|' + cn) || []);
-                if (all.length > 1) {
-                    const days = all.map((isoDay, i) => ({ n: i + 1, of: all.length, isoDay }))
-                        .filter(x => { const dt = new Date(x.isoDay + 'T00:00:00'); return dt >= start && dt <= end; })
-                        .map(x => { const [y, mo, da] = x.isoDay.split('-').map(Number); return { n: x.n, of: x.of, date: `${mo}/${da}/${y}` }; });
-                    if (days.length) item.days = days;
-                }
-                items.push(item);
-            }
-            if (!items.length) { alert('No castings with a job and cast number are scheduled to cast in this week.'); return; }
-            try { sessionStorage.setItem('weekBatchPrint:' + iso(start), JSON.stringify(items)); } catch (_) { /* the page falls back to the scheduler's rows */ }
-            window.open('week-batch-print.html?week=' + iso(start), '_blank');
-        });
-    }
+    // Batch tickets for the week on screen (user 2026-10-30). Since 2026-12-10 the button opens a pop-up that lists
+    // the week's castings with what needs printing already ticked (features/week-batch/week-batch-picker.js); the
+    // pop-up hands the ticked ones to week-batch-print.html, as this button did for the whole week before.
+    initWeekBatchPicker();
 
     // Revenue button (lazy loaded)
     const revenueBtn = document.getElementById('revenue-btn');

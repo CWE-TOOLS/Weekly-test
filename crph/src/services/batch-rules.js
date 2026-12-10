@@ -164,7 +164,13 @@ export async function loadBatchRulesMap(pns) {
 }
 export async function saveBatchRules(pn, rules) {
     const clean = normBatchRules(rules);
+    // different rules = different batches on every ticket of the job: printed ones go "print again" (2026-12-10)
+    let before;
+    try { before = await loadBatchRules(pn, { strict: true }); } catch { before = undefined; }
     await setSettingRow(batchRulesKey(pn), clean ? { ...clean, v: 1 } : null);
+    if (before !== undefined && rulesSignature(before) !== rulesSignature(clean)) {
+        try { const m = await import('../utils/batch-change-watch.js?v=20261210-1'); await m.batchRulesChanged(pn); } catch { /* the rules are saved */ }
+    }
     return clean;
 }
 

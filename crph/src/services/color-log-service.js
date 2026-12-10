@@ -50,6 +50,16 @@ async function getClient() {
  * Convert form-shaped object → DB-shaped object.
  * Ignores unknown keys.
  */
+/** After a save: printed tickets that now come out different go "print again" on the board and the weekly
+ *  (utils/batch-change-watch.js, 2026-12-10). Never fails the save. */
+async function batchWatch(fn, ...args) {
+    try { const m = await import('../utils/batch-change-watch.js?v=20261210-1'); return await m[fn](...args); }
+    catch (err) { logger.warn('[batch-change-watch] not run:', err); return null; }
+}
+async function rowBefore(client, id) {
+    try { const { data } = await client.from(TABLE).select('*').eq('id', id).maybeSingle(); return data || null; } catch { return null; }
+}
+
 function toDb(formObj) {
     const out = {};
     for (const [formKey, dbKey] of Object.entries(FORM_TO_DB)) {
@@ -327,6 +337,7 @@ export async function saveColorLogForProject(projectNumber, formObj) {
     payload.is_preset = false;
 
     let row;
+    const before = formObj.id ? await rowBefore(client, formObj.id) : null;
     if (formObj.id) {
         const { data, error } = await client
             .from(TABLE)
@@ -351,6 +362,7 @@ export async function saveColorLogForProject(projectNumber, formObj) {
         }
         row = data;
     }
+    if (before && row) await batchWatch('colorLogChanged', before, row);      // a recipe edit changes the printed tickets
     return rowToForm(row);
 }
 

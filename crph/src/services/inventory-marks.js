@@ -12,23 +12,45 @@
 
 export const INV_MARK_RE = /\s*\[inv:([^\]]+)\]$/;
 export const EARLY_PRINT_NOTE = 'Printed before Casting Inventory was final';
+// 2026-12-10 (user): "since tracking or labels are not showing base sizes, can it be set up so that a change that is not
+// actually displayed on those 2 items does not flip that item to orange?" Neither print shows a width or a length (the
+// labels: panel number, type counts, colour; the tracking sheet: panel number, description, colour), so those two stop
+// watching the sizes. Casting Layout and Jig List draw the sizes and keep watching them.
 export const INV_PRINT_FIELDS = {
     'Batching Sheets': ['cu_ft', 'ff_sq_ft', 'color_log_id', 'quantity', 'extras'],
-    'Labels':          ['type', 'width', 'length', 'quantity', 'extras'],
-    'Final Tracking':  ['type', 'width', 'length', 'quantity', 'extras'],
+    'Labels':          ['type', 'quantity', 'extras'],
+    'Final Tracking':  ['type', 'quantity', 'extras'],
     'Casting Layout':  ['type', 'width', 'length', 'quantity', 'extras'],
     'Jig List':        ['type', 'width', 'length']
+};
+/** The fields a print's mark was made from BEFORE 2026-12-10. Marks already stored are hashes of these and cannot be
+ *  converted without the inventory they were made from, so a stored mark is accepted in either form (invMarkMatches)
+ *  and is rewritten the new way when the inventory on screen is known to be the printed one (marksUpgraded). */
+export const INV_PRINT_FIELDS_BEFORE = {
+    'Labels':          ['type', 'width', 'length', 'quantity', 'extras'],
+    'Final Tracking':  ['type', 'width', 'length', 'quantity', 'extras']
 };
 export const INV_MARK_KEYS = { 'Batching Sheets': 'b', 'Labels': 'l', 'Final Tracking': 't', 'Casting Layout': 'c', 'Jig List': 'j' };
 
 export function invHash(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); }
 
 /** Fingerprint of the inventory as one print sees it: the sorted set of its rows' relevant fields (row order ignored, rows added/removed counted). */
-export function invFingerprintRows(rows, milestone) {
-    const fields = INV_PRINT_FIELDS[milestone] || [];
+export function invFingerprintRows(rows, milestone) { return fingerprintOf(rows, INV_PRINT_FIELDS[milestone] || []); }
+function fingerprintOf(rows, fields) {
     const list = (rows || []).map(it => fields.map(k => (it[k] === null || it[k] === undefined ? '' : String(it[k]))).join('|'));
     list.sort();
     return invHash(list.join('\n')) + '-' + list.length;
+}
+/** The same fingerprint as it was made before 2026-12-10 ('' for a print whose fields never changed). */
+export function invFingerprintRowsBefore(rows, milestone) {
+    const fields = INV_PRINT_FIELDS_BEFORE[milestone];
+    return fields ? fingerprintOf(rows, fields) : '';
+}
+/** Is this stored mark the inventory as it is now? A mark from before 2026-12-10 is compared the way it was made
+ *  (sizes included): it says nothing about which field moved, so for that one print a size change still counts. */
+export function invMarkMatches(mark, rows, milestone) {
+    if (!mark) return false;
+    return mark === invFingerprintRows(rows, milestone) || mark === invFingerprintRowsBefore(rows, milestone);
 }
 
 /** The colour logs the inventory uses (rows with pieces), order ignored — stored as bc=… so a colour change is always a reprint. */
@@ -66,6 +88,20 @@ export function markerWith(note, parts) {
         else if (list[i][1] !== v) { list[i][1] = v; changed = true; }
     }
     return changed ? withInvMark(String(note).replace(INV_MARK_RE, ''), list.map(x => x.join('=')).join(';')) : null;
+}
+
+/** A marker note whose marks from before 2026-12-10 are rewritten the new way, for the prints whose old mark IS the
+ *  inventory given (so that inventory is what they were printed from). Null when nothing changes. */
+export function marksUpgraded(note, rows) {
+    const m = String(note || '').match(INV_MARK_RE);
+    if (!m) return null;
+    const stored = Object.fromEntries(m[1].split(';').filter(Boolean).map(x => { const i = x.indexOf('='); return i < 0 ? [x, ''] : [x.slice(0, i), x.slice(i + 1)]; }));
+    const parts = {};
+    for (const milestone of Object.keys(INV_PRINT_FIELDS_BEFORE)) {
+        const key = INV_MARK_KEYS[milestone];
+        if (stored[key] && stored[key] === invFingerprintRowsBefore(rows, milestone)) parts[key] = invFingerprintRows(rows, milestone);
+    }
+    return markerWith(note, parts);
 }
 
 /**

@@ -742,7 +742,7 @@ body { overflow: visible; }
 .pp-tm-flag.pp-tm-flag-over { background: #fef2f2; color: #b91c1c; border-color: #fca5a5; }
 .pp-tm-body { margin-top: 10px; }
 .pp-tm-hint { margin: 0 0 10px; font-size: 12.5px; line-height: 1.5; color: #475569; }
-.pp-tm-row { display: grid; grid-template-columns: 18px minmax(0, 0.7fr) minmax(0, 0.5fr) minmax(0, 1.2fr) minmax(0, 0.6fr) minmax(0, 0.6fr) minmax(0, 0.6fr) minmax(0, 1.2fr) minmax(0, 0.55fr) minmax(0, 0.6fr) minmax(0, 0.6fr) minmax(0, 0.6fr) minmax(150px, 1.3fr) 22px; gap: 6px; align-items: center; margin-bottom: 4px; }
+.pp-tm-row { display: grid; grid-template-columns: 18px minmax(0, 0.7fr) minmax(0, 0.5fr) minmax(0, 1.2fr) minmax(0, 0.6fr) minmax(0, 0.6fr) minmax(0, 0.6fr) minmax(0, 0.6fr) minmax(0, 1.2fr) minmax(0, 0.55fr) minmax(0, 0.6fr) minmax(0, 0.6fr) minmax(0, 0.6fr) minmax(150px, 1.3fr) 22px; gap: 6px; align-items: center; margin-bottom: 4px; }
 /* Base L / Base W (2026-12-04): the BASE part of the type's form. Teal once Fusion (Cubic Calculator) sent the size. */
 .pp-tm-in.pp-tm-base-sent, .pp-tm-locked .pp-tm-in.pp-tm-base-sent:disabled { border-color: #0f766e; background: #f0fdfa; }
 /* Proj Sq Ft after Length (2026-11-19): worked out, not typed (dashed edge), like the same column in the castings */
@@ -1247,7 +1247,7 @@ body.pp-inv-dragging, body.pp-inv-dragging * { user-select: none !important; -we
     display: grid;
     /* + Description after Type (2026-11-10). minmax(0, ...) on BOTH the header and the rows: a long title can no longer
        widen its own column, so every title sits centred over its boxes. */
-    grid-template-columns: minmax(0, 0.4fr) minmax(0, 0.4fr) minmax(0, 0.65fr) minmax(0, 1.45fr) minmax(0, 0.6fr) minmax(0, 0.6fr) minmax(0, 0.6fr) minmax(0, 1.25fr) minmax(0, 0.55fr) minmax(0, 0.6fr) minmax(0, 0.65fr);   /* + Proj Sq Ft after Length (2026-11-19) */
+    grid-template-columns: minmax(0, 0.4fr) minmax(0, 0.4fr) minmax(0, 0.65fr) minmax(0, 1.45fr) minmax(0, 0.6fr) minmax(0, 0.6fr) minmax(0, 0.6fr) minmax(0, 0.6fr) minmax(0, 1.25fr) minmax(0, 0.55fr) minmax(0, 0.6fr) minmax(0, 0.65fr);   /* + Proj Sq Ft after Length (2026-11-19) */
     gap: 6px;
 }
 .pp-inv-header-fields span {
@@ -1304,7 +1304,7 @@ body.pp-inv-dragging, body.pp-inv-dragging * { user-select: none !important; -we
     display: grid;
     /* + Description after Type (2026-11-10). minmax(0, ...) on BOTH the header and the rows: a long title can no longer
        widen its own column, so every title sits centred over its boxes. */
-    grid-template-columns: minmax(0, 0.4fr) minmax(0, 0.4fr) minmax(0, 0.65fr) minmax(0, 1.45fr) minmax(0, 0.6fr) minmax(0, 0.6fr) minmax(0, 0.6fr) minmax(0, 1.25fr) minmax(0, 0.55fr) minmax(0, 0.6fr) minmax(0, 0.65fr);   /* + Proj Sq Ft after Length (2026-11-19) */
+    grid-template-columns: minmax(0, 0.4fr) minmax(0, 0.4fr) minmax(0, 0.65fr) minmax(0, 1.45fr) minmax(0, 0.6fr) minmax(0, 0.6fr) minmax(0, 0.6fr) minmax(0, 0.6fr) minmax(0, 1.25fr) minmax(0, 0.55fr) minmax(0, 0.6fr) minmax(0, 0.65fr);   /* + Proj Sq Ft after Length (2026-11-19) */
     gap: 6px;
 }
 /* Projected Sq Ft (2026-11-19): a PM-colour cell that is worked out, not typed (dashed edge, no hover change),
@@ -1317,6 +1317,28 @@ body.pp-inv-dragging, body.pp-inv-dragging * { user-select: none !important; -we
 .pp-cast-card-proj { flex: 0 0 auto; padding: 2px 8px; border-radius: 10px; background: #f1f5f9; color: #64748b; font-size: 11px; font-weight: 500; white-space: nowrap; cursor: help; }
 .pp-cast-card-proj-warn { background: #fef3c7; color: #b45309; }
 .pp-cast-card-proj-none { background: transparent; color: #94a3b8; font-style: italic; }
+/* Approx. weight (2026-12-10): worked out from the Cu Ft and the colour log, never typed (dashed edge). Slate, so it
+   reads as neither a PM box nor an engineering box. One piece, in pounds. */
+.pp-inv-input.pp-inv-wt-cell, .pp-inv-input.pp-inv-wt-cell:hover {
+    display: flex; align-items: center; justify-content: flex-end; min-width: 0; overflow: hidden; white-space: nowrap;
+    border: 1px dashed #64748b; background: #e2e8f0; color: #0f172a; font-weight: 700; font-variant-numeric: tabular-nums; cursor: help;
+}
+.pp-inv-input.pp-inv-wt-cell.pp-inv-wt-none { justify-content: center; color: #94a3b8; font-weight: 500; background: #f1f5f9; }
+.pp-inv-input.pp-inv-wt-cell.pp-inv-wt-lent, .pp-tm-wt.pp-tm-wt-lent { font-style: italic; font-weight: 600; }   /* the type's Cu Ft came from the master list / other castings */
+.pp-inv-header-fields .pp-inv-h-wt { color: #334155; cursor: help; }
+.pp-cast-card-wt { flex: 0 0 auto; padding: 2px 8px; border-radius: 10px; background: #e2e8f0; color: #0f172a; font-size: 11px; font-weight: 700; white-space: nowrap; cursor: help; }
+.pp-cast-card-wt-warn { background: #fef3c7; color: #b45309; }
+.pp-tm-wt { display: flex; align-items: center; justify-content: center; min-width: 0; overflow: hidden; white-space: nowrap; padding: 4px 6px; border: 1px dashed #64748b; border-radius: 4px; background: #e2e8f0; color: #0f172a; font-size: 12px; line-height: 1.3; font-weight: 700; font-variant-numeric: tabular-nums; cursor: help; }
+.pp-tm-wt.pp-tm-wt-none { background: #f1f5f9; color: #94a3b8; font-weight: 500; }
+.pp-tm-wtsum { padding: 1px 8px; border-radius: 9999px; font-size: 11px; font-weight: 700; background: #e2e8f0; color: #0f172a; white-space: nowrap; cursor: help; }
+.pp-tm-wtsum.pp-tm-wtsum-warn { background: #fef3c7; color: #b45309; }
+.pp-wt-unit { font-size: 0.85em; font-weight: 500; opacity: 0.75; }
+.pp-ship-member-wt { color: #0f172a; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; cursor: help; }
+.pp-ship-member-wt-each { color: #64748b; font-weight: 500; }
+.pp-ship-member-wt-none { color: #94a3b8; font-weight: 500; }
+.pp-ship-wt { color: #0f172a; font-weight: 700; cursor: help; }
+.pp-ship-wt-warn { color: #b45309; }
+.pp-ship-wt-none { color: #94a3b8; font-weight: 500; font-style: italic; }
 .pp-inv-remake-cell {
     display: flex;
     align-items: center;
@@ -5916,7 +5938,7 @@ body.pp-printing .pp-tab-panel[data-panel="batch-tickets"] { display: none !impo
     background: #eff6ff;
 }
 .pp-ship-crate-member-qty {
-    grid-template-columns: 100px 60px 1fr 1fr;
+    grid-template-columns: 100px 60px 1fr 170px 1fr;   /* + approx. weight per line (2026-12-10) */
 }
 .pp-ship-member-qty {
     font-weight: 700;
@@ -6043,7 +6065,7 @@ body.pp-printing .pp-tab-panel[data-panel="batch-tickets"] { display: none !impo
 }
 .pp-ship-crate-member {
     display: grid;
-    grid-template-columns: 100px 80px 1fr 1fr 24px;
+    grid-template-columns: 100px 80px 1fr 170px 1fr 24px;   /* + approx. weight per line (2026-12-10) */
     gap: 6px;
     align-items: center;
     padding: 3px 4px;
