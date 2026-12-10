@@ -5654,7 +5654,8 @@ body.pp-printing .pp-tab-panel[data-panel="batch-tickets"] { display: none !impo
 .pp-cr-task-tophase, .pp-cr-task-tophase:hover, .pp-cr-task-tophase:focus, .pp-cr-task-tophase:active { padding: 3px 10px; border: 1px solid #d97706; border-radius: 6px; background: #ffffff; color: #92400e; font-family: inherit; font-size: 12px; font-weight: 700; line-height: 1.4; white-space: nowrap; cursor: pointer; box-shadow: none; transform: none; }
 .pp-cr-task-tophase:hover { background: #fef3c7; }
 .pp-cr-task-tophase:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 1px; }
-.pp-cr-tasks-old-head .pp-cr-task-tophase { margin-left: auto; }
+.pp-cr-tasks-moveall { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: #92400e; white-space: nowrap; }
+.pp-cr-tasks-moveall .pp-cr-task-phase, .pp-cr-task-card-old .pp-cr-task-phase { border-color: #d97706; color: #92400e; font-weight: 700; }
 .pp-cr-task-phase { max-width: 130px; padding: 3px 6px; border: 1px solid #e2e8f0; border-radius: 6px; background: #ffffff; color: #475569; font-family: inherit; font-size: 12px; cursor: pointer; }
 .pp-cr-task-phase:hover { border-color: #cbd5e1; }
 .pp-cr-task-phase:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 1px; }

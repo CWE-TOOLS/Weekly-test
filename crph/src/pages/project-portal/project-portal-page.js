@@ -2983,6 +2983,9 @@ function renderClassroomTasksAll() {
     ['1', '2', '3'].forEach(num => renderClassroomTasks(num));
 }
 
+function crPhaseOptionsHtml(selectedId) {
+    return currentPhases.map(p => `<option value="${escapeAttr(p.id)}"${p.id === selectedId ? ' selected' : ''}>${escapeHtml(p.phase_name || '')}</option>`).join('');
+}
 function crTaskCardHtml(t, wholeJob, phaseName) {
     return `
         <div class="pp-cr-task-card${t.is_completed ? ' is-completed' : ''}${wholeJob ? ' pp-cr-task-card-old' : ''}" data-task-id="${escapeAttr(t.id)}">
@@ -3000,8 +3003,7 @@ function crTaskCardHtml(t, wholeJob, phaseName) {
                 <input type="text" class="pp-cr-task-assignee-input" data-field="assignee" value="${escapeAttr(t.assignee || '')}" placeholder="Assignee" />
             </div>
             <div class="pp-cr-task-actions">
-                ${!wholeJob && phaseName ? `<select class="pp-cr-task-phase" data-action="cr-task-phase" aria-label="Phase of this task" title="The phase this task belongs to. Pick another phase to move it there.">${currentPhases.map(p => `<option value="${escapeAttr(p.id)}"${p.id === currentPhaseId ? ' selected' : ''}>${escapeHtml(p.phase_name || '')}</option>`).join('')}<option value="">Whole job</option></select>` : ''}
-                ${wholeJob ? `<button class="pp-cr-task-tophase" data-action="cr-to-phase" type="button" title="Make this a task of ${escapeAttr(phaseName)} only. It then stops showing in the other phases.">Move to ${escapeHtml(phaseName)}</button>` : ''}
+                ${phaseName ? `<select class="pp-cr-task-phase" data-action="cr-task-phase" aria-label="Phase of this task" title="${wholeJob ? 'This task belongs to the whole job. Pick a phase to move it there.' : 'The phase this task belongs to. Pick another phase to move it there.'}">${crPhaseOptionsHtml(wholeJob ? null : currentPhaseId)}<option value=""${wholeJob ? ' selected' : ''}>Whole job</option></select>` : ''}
                 <button class="pp-row-btn pp-row-btn-delete" data-action="delete" type="button" aria-label="Delete task" title="Delete task">&times;</button>
             </div>
         </div>
@@ -3067,8 +3069,8 @@ function renderClassroomTasks(num) {
         old.innerHTML = job.length === 0 ? '' : `
             <div class="pp-cr-tasks-old-head">
                 <span class="pp-cr-tasks-old-title">Tasks for the whole job</span>
-                <span class="pp-cr-tasks-old-hint">Not in a phase: they show in every phase until they are moved or deleted.</span>
-                ${job.length > 1 ? `<button type="button" class="pp-cr-task-tophase" data-action="cr-all-to-phase" data-classroom="${escapeAttr(num)}" title="Make all ${job.length} tasks of this group tasks of ${escapeAttr(name)} only">Move all ${job.length} to ${escapeHtml(name)}</button>` : ''}
+                <span class="pp-cr-tasks-old-hint">Not in a phase: they show in every phase until they are moved or deleted. The box on a task moves it into a phase.</span>
+                ${job.length > 1 ? `<span class="pp-cr-tasks-moveall">Move all ${job.length} to <select class="pp-cr-task-phase" data-role="cr-all-target" aria-label="Phase to move all the tasks to">${crPhaseOptionsHtml(currentPhaseId)}</select><button type="button" class="pp-cr-task-tophase" data-action="cr-all-to-phase" data-classroom="${escapeAttr(num)}" title="Make all ${job.length} tasks of this group tasks of the picked phase only">Move</button></span>` : ''}
             </div>
             <div class="pp-cr-tasks-list">${job.map(t => crTaskCardHtml(t, true, name)).join('')}</div>`;
     }
@@ -3234,6 +3236,9 @@ async function handleToggleClassroomTaskComplete(id, checked) {
     // Reflect immediately in DOM (strikethrough) for snappy feedback.
     const card = document.querySelector(`.pp-cr-task-card[data-task-id="${id}"]`);
     if (card) card.classList.toggle('is-completed', !!checked);
+    // The tick is known here at once, so a list drawn again before the save answers shows it as clicked.
+    const local = currentClassroomTasks.find(t => t.id === id);
+    if (local) local.is_completed = !!checked;
     // Persist with no debounce — toggles are deliberate.
     try {
         const updated = await updateClassroomTask(id, { is_completed: !!checked });
@@ -11425,7 +11430,7 @@ function wireEvents() {
                 scheduleClassroomTaskSave(taskCard.getAttribute('data-task-id'));
                 return;
             }
-            if (taskCard) return;     // the rest of a task card (tick box, phase box) is saved by the task's own flow, never with the job
+            if (taskCard || e.target.closest('.pp-cr-tasks-wrap')) return;     // the rest of the task lists (tick box, phase boxes) is saved by the tasks' own flow, never with the job
             // Auto-grow textareas as content is typed
             if (e.target.classList.contains('pp-cr-textarea')) {
                 autoGrowTextarea(e.target);
@@ -11444,7 +11449,7 @@ function wireEvents() {
                 handleToggleClassroomTaskComplete(taskCard.getAttribute('data-task-id'), e.target.checked);
                 return;
             }
-            if (taskCard) return;     // a task's text boxes save themselves (2026-12-10): the job is not saved with them
+            if (taskCard || e.target.closest('.pp-cr-tasks-wrap')) return;     // the task lists save themselves (2026-12-10): the job is not saved with them
             scheduleProjectInfoSave();
         });
 
@@ -11471,15 +11476,12 @@ function wireEvents() {
 
         // Classroom tasks: a whole-job task (or all of a classroom's) becomes a task of the phase on screen
         crNotesPanel.addEventListener('click', (e) => {
-            const one = e.target.closest('button[data-action="cr-to-phase"]');
-            if (one) {
-                const card = one.closest('.pp-cr-task-card[data-task-id]');
-                const task = card && currentClassroomTasks.find(t => t.id === card.getAttribute('data-task-id'));
-                if (task) crMoveTasksToPhase([task.id], String(task.classroom));
-                return;
-            }
             const all = e.target.closest('button[data-action="cr-all-to-phase"]');
-            if (all) { const num = all.dataset.classroom; crMoveTasksToPhase(crTasksOf(num).job.map(t => t.id), num); }
+            if (all) {
+                const num = all.dataset.classroom;
+                const pid = all.closest('.pp-cr-tasks-moveall')?.querySelector('select[data-role="cr-all-target"]')?.value || currentPhaseId;
+                crMoveTasksToPhase(crTasksOf(num).job.map(t => t.id), num, pid);
+            }
         });
         // Classroom tasks: row delete (event delegation across all 3 lists)
         crNotesPanel.addEventListener('click', (e) => {
