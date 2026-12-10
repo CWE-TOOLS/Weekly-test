@@ -154,7 +154,7 @@ import { registerRefreshHandler, isPortalChange, isOwnSignal, signalInfo } from 
 import { initSubmittalTracker, loadAndRenderSubmittals, flushSubmittalSaves, submittalsLiveReload } from './submittal-tracker-view.js?v=20261207-8';
 // Type master list (2026-11-11): the job's types + totals above the castings; casting rows pick their type from it.
 import { pieceWeight, logFor, fmtLb, fmtLbTotal, weightTip } from '../../utils/approx-weight.js?v=20261210-1';
-import { initTypeMaster, typeMasterCuFt, loadTypeMaster, renderTypeMaster, refreshTypeMasterStatus, typeMasterActive, typeCellHtml, typeMasterOverCheck, typeMasterPasteCheck, typeMasterMissing, typeMasterEntries, typeMasterFillButtonHtml, typeMasterFill, typeMasterKey, typeMasterNewerPillHtml, loadTypeMasterBases, typeMasterTakeFusion, TM_NEW } from './type-master.js?v=20261210-1';
+import { initTypeMaster, typeMasterCuFt, loadTypeMaster, renderTypeMaster, refreshTypeMasterStatus, typeMasterActive, typeCellHtml, typeMasterOverCheck, typeMasterPasteCheck, typeMasterMissing, typeMasterEntries, typeMasterFillButtonHtml, typeMasterFill, typeMasterKey, typeMasterNewerPillHtml, loadTypeMasterBases, typeMasterTakeFusion, TM_NEW } from './type-master.js?v=20261210-2';
 import { initInventorySearch, renderInventorySearch } from './inventory-search.js?v=20261116-1';
 import '../../utils/number-wheel-guard.js';   // the mouse wheel must not change a focused hour box (user 2026-11-03)
 
