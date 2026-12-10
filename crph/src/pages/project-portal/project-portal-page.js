@@ -3331,7 +3331,6 @@ function renderCrNotes() {
             jobTa.parentNode.insertBefore(wrap, jobTa);
             jobLabel = document.createElement('div');
             jobLabel.id = `pp-cr-job-notes-label-${n}`; jobLabel.className = 'pp-cr-job-notes-label'; jobLabel.hidden = true;
-            jobLabel.innerHTML = 'Earlier notes for the whole job <span>shown in every phase &middot; move what belongs to a phase into its box above</span>';
             jobTa.parentNode.insertBefore(jobLabel, jobTa);
         }
         wrap.hidden = !on;
@@ -3357,10 +3356,60 @@ function renderCrNotes() {
         // what the job had in this classroom's box before: kept in sight (and editable) until it is emptied
         const keep = jobTa.value.trim() !== '' || document.activeElement === jobTa;
         jobTa.hidden = !keep;
-        if (jobLabel) jobLabel.hidden = !keep;
+        if (jobLabel) {
+            jobLabel.hidden = !keep;
+            // "Move to [phase] Move": drawn again only when the phases or the phase on screen change, so a box that
+            // is open under the pointer is never replaced
+            const sig = [n, pid, loaded ? 1 : 0, ...currentPhases.map(p => p.id + '=' + (p.phase_name || ''))].join('|');
+            if (keep && jobLabel.dataset.sig !== sig) {
+                jobLabel.dataset.sig = sig;
+                jobLabel.innerHTML = `Earlier notes for the whole job <span>shown in every phase until this box is emptied</span>
+                    <span class="pp-cr-tasks-moveall">Move to <select class="pp-cr-task-phase" data-role="cr-note-target" aria-label="Phase to move these notes to">${crPhaseOptionsHtml(pid)}</select><button type="button" class="pp-cr-task-tophase" data-action="cr-note-to-phase" data-slot="${escapeAttr(n)}"${loaded ? '' : ' disabled'} title="Put these notes into the picked phase's box, under what it already holds, and empty this box">Move</button></span>`;
+            }
+        }
         jobTa.classList.add('pp-cr-job-notes-old');
         if (keep) optNotesGrow(jobTa);
     }
+}
+
+/** The job's earlier notes of one box (a classroom, or "g" = General Notes) go into a phase's box, under what that
+ *  box already holds; the job's box is then emptied. The phase's row is written FIRST: if anything fails after it the
+ *  notes are in two places, never in none. */
+async function crMoveJobNoteToPhase(n, pid) {
+    const jobTa = crJobNotesBox(n);
+    const phase = currentPhases.find(p => p.id === pid);
+    if (!jobTa || !phase || !crPhasesOn() || crPhaseNotesFor !== currentProjectNumber) return;
+    const text = jobTa.value.trim();
+    if (!text) return;
+    const pn = currentProjectNumber, key = pid + ':' + n;
+    if (crPhaseNoteTimers.has(key)) { clearTimeout(crPhaseNoteTimers.get(key)); crPhaseNoteTimers.delete(key); }
+    let joined;
+    try {
+        await trackSave((async () => {
+            // what the phase's box holds: typed here and not stored yet, else as stored right now (another screen may have added to it)
+            let had = crPhaseNoteDraft.has(key) ? crPhaseNoteDraft.get(key).text : null;
+            if (had === null) {
+                const got = await loadSettingRows([CR_PHASE_NOTES_PREFIX + key], { strict: true });
+                const row = got.get(CR_PHASE_NOTES_PREFIX + key);
+                had = String((row && row.text) || '');
+            }
+            had = had.replace(/\s+$/, '');
+            joined = had ? had + '\n\n' + text : text;
+            await setSettingRow(CR_PHASE_NOTES_PREFIX + key, { text: joined, project_number: pn });
+        })());
+    } catch (e) {
+        logger.error('[project-portal] earlier notes not moved', e);
+        showToast('The notes were not moved: ' + (e?.message || e) + '. Nothing was changed.', 'error', 7000);
+        return;
+    }
+    if (currentProjectNumber !== pn) return;
+    crPhaseNotes.set(key, joined); crPhaseNoteDraft.delete(key);
+    const box = document.getElementById(`pp-cr-phase-notes-${n}`);
+    if (box && box.dataset.noteKey === key) box.value = joined;
+    jobTa.value = '';
+    scheduleProjectInfoSave();      // the emptied job box is a Project Info field
+    renderCrNotes();
+    showToast(`Notes moved to ${phase.phase_name || 'the phase'}.`, 'success');
 }
 
 function crPhaseNoteInput(ta) {
@@ -11547,6 +11596,7 @@ function wireEvents() {
     if (crNotesPanel) {
         crNotesPanel.addEventListener('input', (e) => {
             if (e.target.matches('textarea[data-cr-phase-note]')) { crPhaseNoteInput(e.target); return; }     // a phase's notes: own row
+            if (e.target.matches('select[data-role="cr-note-target"]')) return;      // only picks where "Move" sends the notes
             // Classroom task inline edits route to the task save flow, not the project save.
             const taskCard = e.target.closest('.pp-cr-task-card[data-task-id]');
             if (taskCard && e.target.matches('input[data-field="description"], input[data-field="assignee"]')) {
@@ -11570,6 +11620,7 @@ function wireEvents() {
         });
         crNotesPanel.addEventListener('change', (e) => {
             if (e.target.matches('textarea[data-cr-phase-note]')) return;       // saved by its own flow
+            if (e.target.matches('select[data-role="cr-note-target"]')) return;
             // Checkbox toggle on a classroom task — immediate save, no debounce.
             const taskCard = e.target.closest('.pp-cr-task-card[data-task-id]');
             if (taskCard && e.target.matches('select[data-action="cr-task-phase"]')) {      // the task goes to another phase / the whole job
@@ -11614,6 +11665,13 @@ function wireEvents() {
                 const pid = all.closest('.pp-cr-tasks-moveall')?.querySelector('select[data-role="cr-all-target"]')?.value || currentPhaseId;
                 crMoveTasksToPhase(crTasksOf(num).job.map(t => t.id), num, pid);
             }
+        });
+        // Earlier notes for the whole job: "Move to [phase] Move"
+        crNotesPanel.addEventListener('click', (e) => {
+            const mv = e.target.closest('button[data-action="cr-note-to-phase"]');
+            if (!mv || mv.disabled) return;
+            const pid = mv.closest('.pp-cr-tasks-moveall')?.querySelector('select[data-role="cr-note-target"]')?.value || currentPhaseId;
+            crMoveJobNoteToPhase(mv.dataset.slot, pid);
         });
         // Classroom tasks: row delete (event delegation across all 3 lists)
         crNotesPanel.addEventListener('click', (e) => {
