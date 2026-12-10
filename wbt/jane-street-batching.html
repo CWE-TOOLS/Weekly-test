@@ -11,6 +11,7 @@
   window.__WEEK_BATCH_PRINTED_PREFIX = 'week_batch_printed_test:';   // what the weekly printed: test-only records
   window.__WEEK_BATCH_NEED_PREFIX = 'week_batch_need_test:';         // 'needs new batch tickets': test-only records
   window.__WEEK_BATCH_SIM = true;                                    // pretend buttons in the week print pop-up
+  window.__BATCH_WATCH_ON_TEST = true;                               // board writes are held to the Test casting by this guard
   // No refresh signal leaves this page: a live portal must never reload or show "updated by someone else"
   // because of something tried here. (Signals coming IN still work.)
   try {
@@ -2229,6 +2230,24 @@ window.jsbWeekTickets = async (ids, printedOn = new Date(), castDates = {}) => {
                  stale: { verdict: reprintCheck(id), diffs },
                  reason: pages ? null : (leftOver ? 'the only batched ticket is in a color no piece of this casting has any more' : (tickets.length ? 'no batches (cu ft or color log sand missing)' : 'no batch ticket')) };
     });
+};
+// Week batch print (2026-12-10): before printing, the weekly brings out-of-date tickets up to the Casting Inventory
+// (the same import as the button on this page: only Total Cu Ft and Face Sq Ft change).
+window.jsbWeekImport = async (ids) => {
+    await bootReady;
+    const out = [];
+    for (const id of ids || []) {
+        if (reprintCheck(id) !== 'changed') continue;
+        const saves = [];
+        for (const tk of printList(id)) {
+            if (String(tk.cuFt ?? '').trim() === '') continue;
+            const res = importIntoTicket(id, tk);
+            if (res.saved) saves.push(res.saved);
+        }
+        await Promise.all(saves);
+        if (saves.length) out.push(id);
+    }
+    return out;
 };
 boot();
 </script>

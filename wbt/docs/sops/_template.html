@@ -24,6 +24,7 @@
   window.__WEEK_BATCH_PRINTED_PREFIX = 'week_batch_printed_test:';   // what the weekly printed: test-only records
   window.__WEEK_BATCH_NEED_PREFIX = 'week_batch_need_test:';         // 'needs new batch tickets': test-only records
   window.__WEEK_BATCH_SIM = true;                                    // pretend buttons in the week print pop-up
+  window.__BATCH_WATCH_ON_TEST = true;                               // board writes are held to the Test casting by this guard
   // No refresh signal leaves this page: a live portal must never reload or show "updated by someone else"
   // because of something tried here. (Signals coming IN still work.)
   try {

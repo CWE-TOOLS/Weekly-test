@@ -11,6 +11,7 @@
   window.__WEEK_BATCH_PRINTED_PREFIX = 'week_batch_printed_test:';   // what the weekly printed: test-only records
   window.__WEEK_BATCH_NEED_PREFIX = 'week_batch_need_test:';         // 'needs new batch tickets': test-only records
   window.__WEEK_BATCH_SIM = true;                                    // pretend buttons in the week print pop-up
+  window.__BATCH_WATCH_ON_TEST = true;                               // board writes are held to the Test casting by this guard
   // No refresh signal leaves this page: a live portal must never reload or show "updated by someone else"
   // because of something tried here. (Signals coming IN still work.)
   try {
@@ -320,7 +321,7 @@
         .pp-bt-totals-cat-row td { background: #e5e7eb; font-weight: 800; font-size: 10pt; letter-spacing: .04em; text-transform: uppercase; }
         @media print {
             body { background: #fff; }
-            .wb-bar, .wb-status, .wb-hidden-frame { display: none !important; }
+            .wb-bar, .wb-status, .wb-hidden-frame, .wb-noprint { display: none !important; }
             #wb-doc { padding: 0; }
             #wb-doc .bt-page { box-shadow: none; margin: 0; max-width: none; }
         }

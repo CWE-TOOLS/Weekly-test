@@ -623,7 +623,7 @@ export async function enrichTasksWithPieces(tasks) {
             if (!milestones.touched.has(String(project || '').trim())) continue;
             const row = milestones.byCasting.get(castingId)?.get('Batching Sheets') || null;
             if (!row || row.status === 'red') batchPrintById.set(castingId, 'unprinted');
-            else if (row.status === 'orange' && row.note === INV_CHANGED_NOTE) batchPrintById.set(castingId, 'reprint');
+            else if (row.status === 'orange' && (row.note === INV_CHANGED_NOTE || row.note === 'Batch tickets changed after this was printed — print it again')) batchPrintById.set(castingId, 'reprint');
             else if (row.status === 'orange' && isBatchDaysNote(row.note)) {
                 batchPrintedDaysById.set(castingId, new Set(batchDaysPrinted(row.note)));
                 const changed = batchDaysChanged(row.note);
@@ -775,6 +775,10 @@ export async function enrichTasksWithPieces(tasks) {
                 if (shopNeeds(wbNeed, weekBatch.printed.get(id), wbDay, wbSplit) && isoOf(t.date) >= wbToday) {
                     t.batchShopNeed = true;
                     t.batchShopNeedAt = wbNeed.at;
+                } else if (wbPrinted && t.batchPrintState === 'reprint') {
+                    // the weekly printed this day and nothing changed since: the shop holds the right tickets. The
+                    // board is still orange only because the job folder's copy is not reprinted in the portal yet.
+                    delete t.batchPrintState;
                 }
             }
             const wholeInfo = (id && t.department === 'Cast') ? batchInfoById.get(id) : undefined;
