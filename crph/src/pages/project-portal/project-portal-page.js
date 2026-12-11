@@ -16028,6 +16028,11 @@ table.tp-table tbody tr { page-break-inside: avoid; break-inside: avoid; }
 .tp-proj { font-size: 14pt; font-weight: 800; white-space: nowrap; }
 .tp-meta { display: flex; gap: 18pt; font-size: 11pt; align-items: baseline; flex-wrap: wrap; }
 .tp-meta b { color: #5b6470; font-weight: 600; }
+/* "Page 2 of 3" in the header of every page (2026-12-11): the sheets leave the folder on the floor */
+.tp-meta .tp-pageno { border: 1.5pt solid #1f3a5f; border-radius: 3pt; padding: 0 6pt; font-weight: 800; color: #1f3a5f; white-space: nowrap; }
+/* a later page of the same sheet: a new piece of paper under its own header (paginateTrackSheets) */
+.tp-sheet.tp-cont { break-before: page; page-break-before: always; }
+.tp-sheet.tp-cont table.tp-table { margin-top: 8pt; }
 
 /* ---------- Instruction band (EN / ES) ---------- */
 .tp-howto {
@@ -16367,7 +16372,8 @@ function buildTrackPrintHtml(casting, components, projectNumber, projectName, da
         day ? `<span class="tp-day"><b>Cast&nbsp;day</b>&nbsp;${day.n} of ${day.of} &middot; ${escapeHtml(castDayLong(day.date))}</span>` : '',
         castColor ? `<span><b>Color</b>&nbsp;${escapeHtml(castColor)}</span>` : '',
         `<span><b>Date</b>&nbsp;${escapeHtml(dateLabel)}</span>`,
-        `<span><b>Total&nbsp;Panels</b>&nbsp;${components.length}</span>`
+        `<span><b>Total&nbsp;Panels</b>&nbsp;${components.length}</span>`,
+        `<span class="tp-pageno">Page&nbsp;1&nbsp;of&nbsp;1</span>`       // the real numbers are written by paginateTrackSheets
     ].filter(Boolean).join('');
 
     // One sheet: header + instruction band once, then a single long table.
@@ -16387,6 +16393,51 @@ function buildTrackPrintHtml(casting, components, projectNumber, projectName, da
     `;
 
     return `<!doctype html><html><head><meta charset="utf-8"><title>Tracking — ${escapeHtml(projectNumber)} — ${escapeHtml(castLabel)}</title><style>${TRACK_PRINT_CSS}</style></head><body>${sheet}</body></html>`;
+}
+
+/** The header on EVERY page of the tracking sheet, with "Page n of m" (2026-12-11).
+ *  user: "the header now only appears on the first sheet of each day. and if it has 2 sheets then there's nothing in
+ *  the header to show that it's page 2 of day 2 ... all pages get a header, so it's easy to group them and find their
+ *  position should they come in/out of the folder (and they do, once on the production floor)".
+ *  A browser repeats only the column titles on a later page and cannot number pages inside a sheet, so the pages are
+ *  cut here: the rows are laid out at the width of the printed page (17 x 11 in, the @page margins) and moved to a
+ *  new sheet as soon as one no longer fits. Each sheet (.tp-sheet = one cast day of a split casting, else the whole
+ *  casting) counts its own pages. The instruction band and the example row stay on the first page only.
+ *  @param {Document} doc the print frame's document, loaded */
+function paginateTrackSheets(doc) {
+    const PAGE_H = (11 - 2 * 0.35) * 96 - 24;       // printable height in CSS px, less a quarter inch held back
+    const body = doc.body, widthWas = body.style.width;
+    body.style.width = (17 - 2 * 0.45) + 'in';      // printable width: the rows wrap here exactly as on paper
+    try {
+        for (const first of [...doc.querySelectorAll('.tp-sheet')]) {
+            const table = first.querySelector('table.tp-table'), top = first.querySelector('.tp-top');
+            const tbody = table && table.tBodies[0];
+            if (!table || !top || !tbody || !table.tHead) continue;
+            const rows = [...tbody.rows];
+            const pages = [first];
+            let cur = first, curBody = tbody;
+            rows.forEach(r => r.remove());
+            for (const r of rows) {
+                curBody.appendChild(r);
+                if (curBody.rows.length > 1 && cur.getBoundingClientRect().height > PAGE_H) {
+                    r.remove();
+                    const next = doc.createElement('div');
+                    next.className = 'tp-sheet tp-cont';
+                    next.appendChild(top.cloneNode(true));
+                    const t = table.cloneNode(false);
+                    t.appendChild(table.tHead.cloneNode(true));
+                    curBody = doc.createElement('tbody');
+                    t.appendChild(curBody);
+                    next.appendChild(t);
+                    cur.after(next);
+                    cur = next;
+                    pages.push(next);
+                    curBody.appendChild(r);
+                }
+            }
+            pages.forEach((p, i) => { const el = p.querySelector('.tp-pageno'); if (el) el.innerHTML = `Page&nbsp;${i + 1}&nbsp;of&nbsp;${pages.length}`; });
+        }
+    } finally { body.style.width = widthWas; }
 }
 
 async function handlePrintTracking(castingId) {
@@ -16452,6 +16503,8 @@ function handlePrintTrackingNow(castingId, kit = null) {
             const win = iframe.contentWindow;
             // onafterprint fires whether the user printed or cancelled.
             win.addEventListener('afterprint', cleanup);
+            // every page under the header, "Page n of m" (2026-12-11); if it fails the sheet prints as it used to
+            try { paginateTrackSheets(win.document); } catch (e) { logger.warn('[project-portal] tracking sheet pages could not be cut (printed as one run):', e); }
             win.focus();
             msFlushPendingStamp();
             repairKitRecordPrint(castingId, kit);
