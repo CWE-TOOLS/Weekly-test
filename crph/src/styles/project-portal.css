@@ -7167,6 +7167,8 @@ body.pp-printing .pp-tab-panel[data-panel="batch-tickets"] { display: none !impo
 .pp-clay-card-pair .pp-clay-card-side.pp-clay-zoomed svg { width: auto; height: 100%; max-width: 100%; }
 .pp-clay-card-pair .pp-clay-card-side.pp-clay-zoomed .pp-clay-zoom-btn { top: 12px; right: 12px; font-size: 13px; padding: 6px 14px; }
 body.pp-clay-zoom-open { overflow: hidden; }
+/* 2026-12-11 (user): the floating Releasability Board strip sat across the zoomed table; hidden while a side is zoomed (it is back on Close / Esc). The cast-day bubble stays. */
+body.pp-clay-zoom-open .pp-ms-float { display: none !important; }
 .pp-clay-float-link { color: inherit; text-decoration: underline dotted; text-underline-offset: 2px; }
 .pp-clay-float-link:hover { text-decoration: underline; color: #1d4ed8; }
 .pp-clay-float-cond-under { margin: 0 0 4px 14px; font-weight: 600; }
