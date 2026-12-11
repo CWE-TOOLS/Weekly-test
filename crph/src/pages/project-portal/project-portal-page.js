@@ -9626,6 +9626,44 @@ let liveReloadNote = '';               // who it was, when the signal says so ("
 let liveReloadTimer = null;
 let liveReloadRunning = false;
 
+// ---- A cast-day split saved on another screen (2026-12-11) ----
+// user (Pop Mart cast 6): "i'm looking at it on my screen and there is nothing in day 2 ... he tells me it was and
+// show me on his screen it's split up". A split is a settings row (layout_days:<castingId>): the other screens were
+// told about it, but only their Optimizer tab listens to settings. A screen that SHOWS cast days now re-reads the
+// splits when another screen saves a setting of this job, when it comes back into view, and every 3 minutes (a
+// signal sent while the computer slept never arrives). Only a real difference redraws, through the live refresh
+// (it waits while someone is typing). Read twice, 2 s apart: this screen's own save may still be on its way.
+const CAST_DAY_TABS = ['castings', 'casting-layout', 'tracking', 'batch-tickets', 'staging'];
+const castDaysSigOf = m => JSON.stringify([...m].map(([id, cfg]) => [id, layoutDaysCanon(cfg)]).sort((a, b) => a[0] < b[0] ? -1 : 1));
+let castDaysWatchBusy = false;
+async function castDaysWatch() {
+    const pn = String(currentProjectNumber || '').trim();
+    if (!pn || castDaysWatchBusy || document.hidden || !CAST_DAY_TABS.includes(currentTab)) return;
+    if (!weeklyCastAllDates || weeklyCastDatesFor !== pn || !castDaysCfgOk) return;      // nothing drawn from the splits yet: the tab's own load reads them
+    if (liveReloadRunning || liveReloadPending.has(currentTab) || liveReloadPending.has('*')) return;   // a redraw is coming anyway
+    castDaysWatchBusy = true;
+    try {
+        const differs = async () => {
+            const ids = currentCastings.filter(c => castDatesOf(c).length > 1).map(c => c.id);
+            if (!ids.length && !castDaysCfgBy.size) return false;
+            const rows = ids.length ? await loadSettingRows(ids.map(id => LAYOUT_DAYS_PREFIX + id), { strict: true }) : new Map();
+            if (String(currentProjectNumber || '').trim() !== pn || !CAST_DAY_TABS.includes(currentTab)) return false;
+            const stored = new Map();
+            for (const [k, v] of rows) stored.set(k.slice(LAYOUT_DAYS_PREFIX.length), normLayoutDays(v));
+            return castDaysSigOf(stored) !== castDaysSigOf(castDaysCfgBy);
+        };
+        if (!(await differs())) return;
+        await new Promise(r => setTimeout(r, 2000));
+        if (!(await differs())) return;
+        const tab = currentTab;
+        if (!(await loadCastDaysCfgs()) || String(currentProjectNumber || '').trim() !== pn || currentTab !== tab) return;   // memory is right again; the tab on screen is redrawn from it
+        liveReloadPending.add(tab);
+        scheduleLiveReload();
+    } catch (err) {
+        logger.warn('[live] cast-day splits could not be compared (nothing redrawn):', err);
+    } finally { castDaysWatchBusy = false; }
+}
+
 async function handleLiveRefresh(last, payloads) {
     const batch = (Array.isArray(payloads) && payloads.length ? payloads : [last]).filter(p => !isOwnSignal(p));
     if (!batch.length) return;
@@ -9660,6 +9698,8 @@ async function handleLiveRefresh(last, payloads) {
         }
         return;
     }
+
+    if (tables.has('plant_schedule_settings')) castDaysWatch();   // a cast-day split may be among them (never awaited)
 
     const tabs = new Set();
     for (const t of tables) for (const tab of (LIVE_TABLE_TABS[t] || [])) tabs.add(tab);
@@ -18646,6 +18686,8 @@ async function handlePrintColorLog() {
 async function init() {
     wireEvents();
     registerRefreshHandler(handleLiveRefresh);
+    setInterval(castDaysWatch, 180000);                                                              // a split saved while this computer slept
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) castDaysWatch(); });
     document.addEventListener('focusout', () => { if (liveReloadPending.size) armLiveReloadRetry(); });
     const urlProject = getProjectFromUrl();
     const urlTab     = getTabFromUrl();
