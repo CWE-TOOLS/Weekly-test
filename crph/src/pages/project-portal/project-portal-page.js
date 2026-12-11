@@ -8377,6 +8377,13 @@ async function activateCastingLayoutTab() {
     viewer.hidden = false;
 
     await loadAllComponentsForCurrentProject();
+    // 2026-12-11: the forms are drawn from the tracking panels. Before drawing, the panels are checked against the
+    // Casting Inventory as it is now (as the Tracking tab does on every open), so a size changed since never shows
+    // here as the old one ("the warning is not clearing about the base being smaller than the part").
+    try {
+        for (let i = 0; i < 60 && syncInFlight; i++) await new Promise(r => setTimeout(r, 100));   // a sync already running finishes first
+        await syncTrackingFromInventory({ fresh: true });
+    } catch (err) { logger.warn('[project-portal] tracking sync before the layout failed (drawn from the panels as they are):', err); }
 
     // Keep the selected casting valid as projects/castings change.
     const validIds = new Set(currentCastings.map(c => c.id));
@@ -13091,7 +13098,9 @@ function wireEvents() {
             : (currentPhaseId ? { suffix: ':' + currentPhaseId, label: currentPhases.find(ph => ph.id === currentPhaseId)?.phase_name || '' } : null),
         inventoryOf: getInventoryFor, colorLogs: () => currentColorLogs, colorSelectHtml: buildColorLogSelectHtml,
         isFinal: ciLockedById, updateItem: updateInventoryItem, editBlocked: inventoryEditBlocked,
-        afterChange: (castingId) => { msInventoryChanged(castingId); updateCastingInventoryCount(castingId); },
+        // 2026-12-11: a size or colour that reaches the rows from the master list reaches the tracking panels too
+        // (they are what the Casting Layout, the labels and the tracking sheet read); before, only a rename did.
+        afterChange: (castingId) => { msInventoryChanged(castingId); updateCastingInventoryCount(castingId); syncTrackingFromInventory(); },
         syncTracking: syncTrackingFromInventory, renderCastings,
         saveRow: (itemId, castingId) => { const t = inventorySaveTimers.get(itemId); if (t) clearTimeout(t); inventorySaveTimers.delete(itemId); saveInventoryItem(itemId, castingId); },
         recordEdit: (el) => { invRecordEdit(el); el.dataset.before = el.value; el.dataset.beforeLabel = el.selectedOptions?.[0]?.text || ''; },
