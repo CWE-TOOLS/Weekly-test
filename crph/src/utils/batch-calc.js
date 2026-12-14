@@ -64,6 +64,7 @@ export const FROM_LBS = {
     kg: 1 / 2.20462,
     ml: 453.592,
     'fl oz': 16,
+    qt: 4 / 8.345,          // a quarter of the gallon below (2026-12-14)
     gal: 1 / 8.345
 };
 
@@ -75,6 +76,7 @@ export const TO_LBS = {
     kg: 2.20462,
     ml: 1 / 453.592,
     'fl oz': 1 / 16,
+    qt: 8.345 / 4,
     gal: 8.345
 };
 

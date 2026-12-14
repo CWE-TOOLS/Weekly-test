@@ -49,7 +49,7 @@
 
 import { initializeSupabase, getSupabaseClient } from '../../services/supabase-service.js';
 import { logger } from '../../utils/logger.js';
-import { pieceWeight, logFor, fmtLb, fmtLbTotal, weightTip } from '../../utils/approx-weight.js?v=20261210-1';
+import { pieceWeight, logFor, fmtLb, fmtLbTotal, weightTip } from '../../utils/approx-weight.js?v=20261214-1';
 
 const TABLE = 'plant_schedule_settings';
 /** The test site keeps its lists under its own key so a trial never becomes a real job's master list. */

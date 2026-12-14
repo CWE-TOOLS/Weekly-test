@@ -513,8 +513,8 @@ const TYPE_LABEL = { face: 'Face Mix', firstBackUp: 'First Back Up', finalBackUp
 // Batch math — ported from the portal's src/utils/batch-calc.js.
 // Only change: the allowed batch sizes are chosen per layer (face vs back ups) instead of fixed.
 // ======================================================================
-const FROM_LBS = { lbs: 1, oz: 16, g: 453.592, kg: 1 / 2.20462, ml: 453.592, 'fl oz': 16, gal: 1 / 8.345 };
-const TO_LBS   = { lbs: 1, oz: 1 / 16, g: 1 / 453.592, kg: 2.20462, ml: 1 / 453.592, 'fl oz': 1 / 16, gal: 8.345 };
+const FROM_LBS = { lbs: 1, oz: 16, g: 453.592, kg: 1 / 2.20462, ml: 453.592, 'fl oz': 16, qt: 4 / 8.345, gal: 1 / 8.345 };
+const TO_LBS   = { lbs: 1, oz: 1 / 16, g: 1 / 453.592, kg: 2.20462, ml: 1 / 453.592, 'fl oz': 1 / 16, qt: 8.345 / 4, gal: 8.345 };
 
 function roundSig(num, decimals) {
     if (!Number.isFinite(num)) return 0;

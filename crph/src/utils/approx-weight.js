@@ -23,7 +23,7 @@ const FIBER_LB_PER_250_SAND = 18;                   // the Cemfil the batch tick
 export const TYPICAL_LB_PER_CUFT = { sprayUp: 133, directCast: 135, other: 134 };   // where the shop's own recipes land (2026-12-10: 88 of 98 logs give 132-134)
 const SANE = { min: 115, max: 160 };                // no GFRC / architectural concrete falls outside this
 
-const TO_LBS = { lbs: 1, lb: 1, oz: 1 / 16, g: 1 / 453.592, kg: 2.20462, ml: 1 / 453.592, 'fl oz': 1 / 16, gal: 8.345 };
+const TO_LBS = { lbs: 1, lb: 1, oz: 1 / 16, g: 1 / 453.592, kg: 2.20462, ml: 1 / 453.592, 'fl oz': 1 / 16, qt: 8.345 / 4, gal: 8.345 };
 
 /** Specific gravity by what the ingredient is called on the colour log. First match wins. */
 const SG = [
