@@ -17,8 +17,14 @@
  * day by day, the day goes from "printed" to "CHANGED, print again"). Only a print in the portal turns it green
  * again. milestones-service.saveMilestone passes every such save on to the weekly (utils/week-batch-track.js).
  *
- * What it never touches: a casting that was never printed, and a cell that already says "print it again".
+ * What it never touches on the BOARD: a casting that was never printed, and a cell that already says "print it again".
  * A recipe / rules change leaves castings that were already cast alone (their tickets are history).
+ *
+ * The WEEKLY is told in every one of those cases (2026-12-14, user: "the weekly should get the warning too"): the
+ * shop's tickets are printed from the weekly and never touch the board, so the board cell can be orange already (or
+ * never printed) while the shop holds tickets that just went out of date. Big Pond MU2: the cell was orange since
+ * Friday, the weekly printed on Saturday, the recipe changed on Monday and nothing reached the weekly. The weekly
+ * shows the warning only where it printed that day before (utils/week-batch-track.js).
  *
  * @module utils/batch-change-watch
  */
@@ -30,6 +36,7 @@ import { rowToForm as logForm } from '../services/color-log-service.js';
 import { loadBatchRules, rulesSizing } from '../services/batch-rules.js?v=20261125-1';
 import { getSpecialBatching } from '../config/special-batching.js';
 import { isBatchDaysNote, batchDaysPrinted, batchDaysChanged, batchDaysNote } from './layout-days.js?v=20261203-1';
+import { recordShopNeed } from './week-batch-track.js?v=20261210-1';
 import { logger } from './logger.js';
 
 export const BATCH_CHANGED_NOTE = 'Batch tickets changed after this was printed — print it again';
@@ -92,6 +99,18 @@ async function sameBatches(before, after, projectNumber) {
     }
 }
 
+// ---- the shop's side ---------------------------------------------------------------------------------------------------
+/** Remember for the weekly that this casting's (or this cast day's) tickets changed. A record that already covers it
+ *  is left alone; never throws. */
+async function tellShop(castingId, day) {
+    try { return await recordShopNeed(castingId, 'orange', day ? `Day ${day} CHANGED, print again` : BATCH_CHANGED_NOTE); }
+    catch (err) { logger.warn('[batch-change-watch] the weekly could not be told about', castingId, err); return false; }
+}
+async function projectOf(castingId) {
+    try { return ((await (await db()).from('project_castings').select('project_number').eq('id', castingId).maybeSingle()).data || {}).project_number || ''; }
+    catch { return ''; }
+}
+
 // ---- the board cell --------------------------------------------------------------------------------------------------
 /**
  * Turn one casting's Batching Sheets cell to "changed, print again" when it stands as printed.
@@ -135,10 +154,13 @@ export async function ticketChanged(before, after) {
         if (delta === 'none') return false;
         const castingId = (after || before).casting_id;
         const row = await cellOf(castingId);
-        if (!row || (row.status !== 'green' && row.status !== 'orange')) return false;        // never printed
-        if (delta === 'volume' && await sameBatches(before, after, row.project_number)) return false;
+        if (delta === 'volume' && await sameBatches(before, after, (row && row.project_number) || await projectOf(castingId))) return false;
         const isImport = !!after && importStamp(after) !== importStamp(before);
         const days = [...new Set([before, after].filter(batched).map(dayOf))];
+        // the weekly first, whatever the board cell says (2026-12-14): the cast day of the ticket that changed
+        // (a casting that is not split is day 1), so the other days of a split casting are not warned about
+        for (const d of days) await tellShop(castingId, d);
+        if (!row || (row.status !== 'green' && row.status !== 'orange')) return false;        // never printed in the portal
         // printed day by day: only the ticket's own day goes to "CHANGED"; otherwise the whole casting
         if (!isBatchDaysNote(String(row.note || ''))) return await flagRow(row, null, isImport);
         let done = false, cur = row;
@@ -175,6 +197,7 @@ async function flagProject(projectNumber, usesTicket) {
         const date = String(c.casting_date || '').slice(0, 10);
         if (date && date < iso(mine.some(t => dayOf(t) > 1) ? weekAgo : today)) continue;
         const cell = (cells || []).find(r => r.casting_id === c.id);
+        await tellShop(c.id, null);                                       // the weekly, whatever the board cell says (2026-12-14)
         try { if (await flagRow(cell, null, false)) n++; } catch (err) { logger.warn('[batch-change-watch] could not flag', c.id, err); }
     }
     return n;

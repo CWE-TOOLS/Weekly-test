@@ -169,7 +169,7 @@ export async function saveBatchRules(pn, rules) {
     try { before = await loadBatchRules(pn, { strict: true }); } catch { before = undefined; }
     await setSettingRow(batchRulesKey(pn), clean ? { ...clean, v: 1 } : null);
     if (before !== undefined && rulesSignature(before) !== rulesSignature(clean)) {
-        try { const m = await import('../utils/batch-change-watch.js?v=20261210-1'); await m.batchRulesChanged(pn); } catch { /* the rules are saved */ }
+        try { const m = await import('../utils/batch-change-watch.js?v=20261214-2'); await m.batchRulesChanged(pn); } catch { /* the rules are saved */ }
     }
     return clean;
 }

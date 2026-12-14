@@ -53,7 +53,7 @@ async function getClient() {
 /** After a save: printed tickets that now come out different go "print again" on the board and the weekly
  *  (utils/batch-change-watch.js, 2026-12-10). Never fails the save. */
 async function batchWatch(fn, ...args) {
-    try { const m = await import('../utils/batch-change-watch.js?v=20261210-1'); return await m[fn](...args); }
+    try { const m = await import('../utils/batch-change-watch.js?v=20261214-2'); return await m[fn](...args); }
     catch (err) { logger.warn('[batch-change-watch] not run:', err); return null; }
 }
 async function rowBefore(client, id) {

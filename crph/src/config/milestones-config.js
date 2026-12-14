@@ -39,7 +39,7 @@ export const MILESTONE_HOW = {
     'Shop Folder Built': 'Goes green the moment Print INITIAL Cover (Project Info tab) is printed for the castings in view: a printed cover means a physical folder exists.',
     'Approved SDs': "Click the cell here, or tick it in the Releasability approvals box on the portal's Casting Inventory tab; both write the same record.",
     'Sample Approval': "Click the cell here, or tick it in the Releasability approvals box on the portal's Casting Inventory tab; both write the same record.",
-    'Color Log': 'Orange once a colour is picked on any Casting Inventory row of the casting; green when Print Color Log is printed for it.',
+    'Color Log': 'Orange once a colour is picked on any Casting Inventory row of the casting; green when Print Color Log is printed for it. Orange again when the casting gets another colour, or when the color log itself is edited after the print (ingredients, amounts, units, cement, cast method, finishing or sealing notes); green when it is put back or printed again.',
     'Final Optimizer HRS': "Click the cell here, or the FINAL HRS cell on the portal's Optimizer Hours tab, when the hours are final.",
     'Rebar/Drilling Layout': 'Click the cell to change it (nothing in the portal sets it yet).',
     'Casting Inventory': 'Red = nothing entered. Orange = being entered, or the PM pressed Ready for engineering. Green = engineering pressed Casting Inventory ready (the inventory is locked). Make changes reopens it and it goes orange again. Casting Inventory ready also settles anything printed through the hold before: still as printed → green, changed since → stays orange with a note.',

@@ -5888,7 +5888,9 @@ function stampPrinted(castingIds, milestone) {
         // A print made through the hold remembers the inventory it saw (2026-10-27): "Casting Inventory ready" settles it.
         // The color log print remembers the colours it was printed for (2026-11-24): a casting switched to another
         // color log afterwards goes orange again (deriveColorLogMilestones).
-        const colourNote = milestone === 'Color Log' && currentCastingInventoryLoadedFor === currentProjectNumber ? withInvMark('', 'cl=' + invColourSet(id)) : null;
+        // ... and what those color logs said (2026-12-14): a log edited afterwards goes orange too.
+        const recipeNow = milestone === 'Color Log' ? clRecipeSet(id) : '';
+        const colourNote = milestone === 'Color Log' && currentCastingInventoryLoadedFor === currentProjectNumber ? withInvMark('', 'cl=' + invColourSet(id) + (recipeNow ? ';cr=' + recipeNow : '')) : null;
         msSet(id, milestone, final ? MS.GREEN : MS.ORANGE, { note: final ? colourNote : withInvMark(EARLY_PRINT_NOTE, invEarlyMarks(id, milestone)), stamp: true });
         if (final && CI_DEPENDENT.includes(milestone)) invRebaseAfterPrint(id, milestone);
     }
@@ -6075,12 +6077,78 @@ let invColourSeenFor = null;
 function invColourSnap() {
     if (invColourSeenFor !== currentProjectNumber) { invColourSeen.clear(); invColourSeenFor = currentProjectNumber; }
     for (const id of currentCastingInventory.keys()) if (!invColourSeen.has(id)) invColourSeen.set(id, invColourSet(id));
+    clRecipeSnap();
 }
 const COLOR_CHANGED_NOTE = 'Color changed after the color log was printed — print the color log again';
 function colourLogMark(r) {
     const m = String(r?.note || '').match(INV_MARK_RE);
     const part = m ? m[1].split(';').find(x => x.startsWith('cl=')) : null;
     return part ? part.slice(3) : '';
+}
+// ---- The colour log ITSELF edited after its print (2026-12-14) ------------------------------------------------------
+// user (Big Pond MU2, a unit changed inside a printed log): "the color log didn't go orange, it should have".
+// Until now the light only followed WHICH colour a casting uses. The print now also remembers what the log said
+// (cr=... beside cl=... in the note's hidden mark); deriveColorLogMilestones compares it with the log as it is now.
+// A print made before this has no cr: there the log as this browser first loaded it stands for the printed one.
+const COLOR_LOG_EDITED_NOTE = 'Color log changed after it was printed — print the color log again';
+const CL_SIG_LISTS = ['baseIngredients', 'additives', 'aggregates', 'pigments', 'groutType', 'fillCoat'];
+/** What of a colour log the light follows: every ingredient list (names, amounts, units, notes), cement, cast method,
+ *  the standard tick, the finishing and the sealing notes. Not its name, date, made by, temperature or project line.
+ *  Blank lines of a list do not count ("+ Add" alone changes nothing), and 4 equals "4". */
+function clSheetSig(log) {
+    const txt = (v) => String(v == null ? '' : v).trim();
+    const lists = CL_SIG_LISTS.map(k => (Array.isArray(log?.[k]) ? log[k] : [])
+        .map(it => (it && typeof it === 'object') ? Object.keys(it).sort().map(f => [f, txt(it[f])]).filter(p => p[1] !== '') : [['v', txt(it)]].filter(p => p[1] !== ''))
+        .filter(row => row.some(p => p[0] !== 'unit')));
+    return JSON.stringify([log?.isStandard !== false, log?.cementType || 'white', log?.castMethod || 'sprayUp', lists, txt(log?.finishingNotes), txt(log?.sealingNotes)]);
+}
+/** The colour logs a casting's pieces use, as they read now. '' = cannot tell (logs or inventory not loaded, or a
+ *  log of the casting is not in the list): the light is then left as it is. */
+function clRecipeSet(castingId) {
+    if (!currentProjectNumber || colorLogLoadedFor !== currentProjectNumber || currentCastingInventoryLoadedFor !== currentProjectNumber) return '';
+    const ids = [...new Set(getInventoryFor(castingId).map(r => String(r.color_log_id || '')).filter(Boolean))].sort();
+    const parts = [];
+    for (const id of ids) {
+        const log = getColorLogByIdSync(id);
+        if (!log) return '';
+        parts.push(id + ':' + invHash(clSheetSig(log)));
+    }
+    return invHash(parts.join('|')) + '-' + ids.length;
+}
+function colourRecipeMark(r) {
+    const m = String(r?.note || '').match(INV_MARK_RE);
+    const part = m ? m[1].split(';').find(x => x.startsWith('cr=')) : null;
+    return part ? part.slice(3) : '';
+}
+const clRecipeSeen = new Map();    // castingId -> its colour logs as this browser first loaded them
+let clRecipeSeenFor = null;
+function clRecipeSnap() {
+    if (clRecipeSeenFor !== currentProjectNumber) { clRecipeSeen.clear(); clRecipeSeenFor = currentProjectNumber; }
+    for (const c of currentCastings) {
+        if (clRecipeSeen.has(c.id)) continue;
+        const sig = clRecipeSet(c.id);
+        if (sig) clRecipeSeen.set(c.id, sig);
+    }
+}
+/** Already cast: its colour log was used as printed, a later edit is about the castings still to come (the same
+ *  rule the batch tickets follow; a casting poured over several days counts as cast a week on). */
+function clCastAlready(c) {
+    const date = String(c?.casting_date || '').slice(0, 10);
+    if (!date) return false;
+    const d = new Date();
+    if ((castDatesOf(c) || []).length > 1) d.setDate(d.getDate() - 7);
+    return date < isoDay(d);
+}
+/** The Color Log tab is where a log is edited: have the castings and their inventory at hand BEFORE the first edit
+ *  (so "as first loaded" is the log as it was), and after a save. Never throws. */
+async function clEnsureLightData() {
+    try {
+        if (!currentProjectNumber || !msOn()) return;
+        const pn = currentProjectNumber;
+        if (!currentCastings.length) { const list = await loadCastings(pn); if (currentProjectNumber !== pn) return; if (!currentCastings.length) currentCastings = list; }
+        if (currentCastings.length && currentCastingInventoryLoadedFor !== pn) await loadAllInventoryForCurrentProject();
+        clRecipeSnap();
+    } catch (err) { logger.warn('[milestones] color log light: castings / inventory not at hand (the light is left as it is):', err); }
 }
 /** The colour logs the inventory uses (rows with pieces), order ignored — stored as bc=… so a colour change is always a reprint. */
 function invColourFingerprint(castingId) { return invColourFingerprintRows(getInventoryFor(castingId)); }
@@ -6260,16 +6328,33 @@ async function sizeJudge(castingId, m) {
 function deriveColorLogMilestones() {
     if (!msOn() || !msProjectTouched()) return;
     const invLoaded = currentCastingInventoryLoadedFor === currentProjectNumber;
+    if (invLoaded) clRecipeSnap();
     for (const c of currentCastings) {
         const r = msRow(c.id, 'Color Log');
-        const changedNote = !!r && r.status === MS.ORANGE && msNote(r) === COLOR_CHANGED_NOTE;
+        const noteNow = msNote(r);
+        const changedNote = !!r && r.status === MS.ORANGE && (noteNow === COLOR_CHANGED_NOTE || noteNow === COLOR_LOG_EDITED_NOTE);
         if (r && invLoaded && (r.status === MS.GREEN || changedNote)) {
             // printed for these colours: the print's own record, else what this browser first saw while it was green
             const printed = colourLogMark(r) || (r.status === MS.GREEN ? invColourSeen.get(c.id) : '') || '';
             if (printed) {
                 const now = invColourSet(c.id);
-                if (r.status === MS.GREEN && printed !== now) msSet(c.id, 'Color Log', MS.ORANGE, { note: withInvMark(COLOR_CHANGED_NOTE, 'cl=' + printed) });
-                else if (changedNote && printed === now) msSet(c.id, 'Color Log', MS.GREEN, { note: withInvMark('', 'cl=' + printed) });   // back as printed
+                // ... and what those color logs said then (2026-12-14); '' on either side = cannot tell, left alone
+                const recipePrinted = colourRecipeMark(r) || (r.status === MS.GREEN ? clRecipeSeen.get(c.id) : '') || '';
+                const recipeNow = clRecipeSet(c.id);
+                const marks = 'cl=' + printed + (recipePrinted ? ';cr=' + recipePrinted : '');
+                const colourDiff = printed !== now;
+                const recipeKnown = !!recipePrinted && !!recipeNow;
+                const recipeDiff = !colourDiff && recipeKnown && recipePrinted !== recipeNow;
+                if (r.status === MS.GREEN) {
+                    if (colourDiff) msSet(c.id, 'Color Log', MS.ORANGE, { note: withInvMark(COLOR_CHANGED_NOTE, marks) });
+                    else if (recipeDiff && !clCastAlready(c)) msSet(c.id, 'Color Log', MS.ORANGE, { note: withInvMark(COLOR_LOG_EDITED_NOTE, marks) });
+                } else if (noteNow === COLOR_CHANGED_NOTE) {
+                    if (!colourDiff && recipeDiff) msSet(c.id, 'Color Log', MS.ORANGE, { note: withInvMark(COLOR_LOG_EDITED_NOTE, marks) });   // the colour is back, its log is not as printed
+                    else if (!colourDiff) msSet(c.id, 'Color Log', MS.GREEN, { note: withInvMark('', marks) });                              // back as printed
+                } else {
+                    if (colourDiff) msSet(c.id, 'Color Log', MS.ORANGE, { note: withInvMark(COLOR_CHANGED_NOTE, marks) });
+                    else if (recipeKnown && !recipeDiff) msSet(c.id, 'Color Log', MS.GREEN, { note: withInvMark('', marks) });               // the log reads as printed again
+                }
             }
             continue;
         }
@@ -10168,6 +10253,9 @@ async function ensureColorLogsLoaded() {
         showToast('Failed to load color log', 'error');
     }
     colorLogLoadedFor = currentProjectNumber;
+    // The Color Log light follows the logs themselves (2026-12-14): first load = what they said; a reload after
+    // another screen's edit is compared at once.
+    try { clRecipeSnap(); deriveColorLogMilestones(); } catch (err) { logger.warn('[milestones] color log light not checked after the load:', err); }
 }
 
 async function activateColorLogTab() {
@@ -10189,6 +10277,7 @@ async function activateColorLogTab() {
     // Cache may already be hot (preloaded by showFormView). Either way the
     // tab's UI must render fresh every time it's activated.
     await ensureColorLogsLoaded();
+    await clEnsureLightData();          // the castings' Color Log light follows edits made here (2026-12-14)
 
     // Refresh the project display in case the project name changed.
     if (currentColorLog) {
@@ -11090,6 +11179,8 @@ async function saveColorLogNow() {
         }
         setColorLogStatus('saved');
         setTimeout(() => setColorLogStatus(''), 1500);
+        // a printed color log that was just edited: its castings' Color Log light goes orange (green when put back)
+        clEnsureLightData().then(() => deriveColorLogMilestones()).catch(() => { /* the light is left as it is */ });
     } catch (err) {
         logger.error('[color-log] save failed', err);
         setColorLogStatus('error');
