@@ -1,0 +1,366 @@
+/**
+ * Sync Optimizer Names (Project Info button).
+ *
+ * User 2026-12-22: the Optimizer sheet's job name is typed by hand and never matches the portal. A button on Project
+ * Info opens a pop-up with the job's phases (or its castings on a job without phases), shows which are already synced,
+ * lets the PM tick the ready phases / casts / the entire job, and puts the portal's name on those rows of the
+ * Optimizer. A job can span several monthly Optimizers, so all of them are looked at.
+ *
+ *   - Rows are found by JOB NUMBER (column A) + CAST NUMBER (column B), typed exactly as in the portal.
+ *   - ONLY the name line (column C of that row) changes. The line under it, hours, tasks, dates: never.
+ *   - Names: job with phases  -> "<phase name> Cast #<cast>";  job without phases -> "<project name> Cast #<cast>".
+ *   - After the sync a report lists what changed to what and what could not be synced, with the reason.
+ *
+ * The portal cannot write to a Google Sheet by itself, so the write goes through `send()`:
+ *   - DEMO (window.__OPT_SYNC_DEMO, set only on the test-site demo copy): the "Optimizer" is a pretend copy kept in
+ *     this browser (localStorage 'optSyncDemo'); the real sheet is only ever READ.
+ *   - REAL: a Google web app at OPT_SYNC_URL. Not connected yet: with no address the button is not shown at all.
+ */
+import { GOOGLE_SHEETS } from '../../config/api-config.js';
+
+const DEMO = typeof window !== 'undefined' && window.__OPT_SYNC_DEMO === true;
+const DEMO_KEY = 'optSyncDemo';
+const OPT_SYNC_URL = '';            // address of the Google web app that writes the names; '' = not connected
+const FIRST_ROW = 6;                // first grid row that can hold a casting
+
+export function optimizerSyncAvailable() { return DEMO || !!OPT_SYNC_URL; }
+export function optimizerSyncIsDemo() { return DEMO; }
+
+/* ------------------------------------------------------------------ small helpers */
+
+const trim = (v) => String(v == null ? '' : v).trim();
+const clean = (v) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+const loose = (v) => String(v == null ? '' : v).replace(/\s+/g, '').toUpperCase();
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'));
+
+/* ------------------------------------------------------------------ the Optimizer sheets (read only) */
+
+const quoteTab = (tab) => "'" + String(tab).replace(/'/g, "''") + "'";
+const idOf = (url) => { const m = String(url || '').match(/\/d\/([A-Za-z0-9_-]+)/); return m ? m[1] : trim(url); };
+
+async function sheetsGet(path) {
+    const res = await fetch('https://sheets.googleapis.com/v4/spreadsheets/' + path + (path.includes('?') ? '&' : '?') + 'key=' + GOOGLE_SHEETS.API_KEY);
+    if (!res.ok) throw new Error('Google Sheets answered ' + res.status);
+    return res.json();
+}
+const cellOf = (json) => trim((((json && json.values) || [[]])[0] || [])[0]);
+
+/**
+ * The monthly Optimizers the weekly reads (cells E1:E4 of "Primary Live List 2" name the monthly tabs, F1 of each is
+ * the Optimizer's link, 'Task List'!F2 of the Optimizer is its grid tab) = the sheets CONNECTED to the Live List.
+ * -> [{ id, tab, label, rows: [[A, B, C], ...] }], with `.notConnected` = [{ label, why }] for a monthly tab that is
+ *    named on the Live List but has no Optimizer behind it (user 2026-12-22: "the report can say that a sheet is not
+ *    connected yet").
+ */
+export async function loadOptimizers() {
+    const weekly = GOOGLE_SHEETS.SPREADSHEET_ID;
+    const e = await sheetsGet(weekly + '/values/' + encodeURIComponent(quoteTab(GOOGLE_SHEETS.SHEET_NAME) + '!E1:E4'));
+    const tabs = ((e && e.values) || []).map((r) => trim(r[0])).filter(Boolean);
+    const notConnected = [];
+    const loaded = await Promise.all(tabs.map(async (monthTab) => {
+        const label = monthTab.replace(/\s*Live List$/i, '');
+        let id = '', grid = '', g = null;
+        try {
+            id = idOf(cellOf(await sheetsGet(weekly + '/values/' + encodeURIComponent(quoteTab(monthTab) + '!F1'))));
+            if (!id) { notConnected.push({ label, why: 'no Optimizer link in cell F1 of "' + monthTab + '"' }); return null; }
+            grid = cellOf(await sheetsGet(id + '/values/' + encodeURIComponent("'Task List'!F2")));
+            if (!grid) { notConnected.push({ label, why: 'its Task List does not name a grid tab (cell F2)' }); return null; }
+            g = await sheetsGet(id + '/values/' + encodeURIComponent(quoteTab(grid) + '!A1:C1300'));
+        } catch (err) {
+            notConnected.push({ label, why: 'the sheet could not be read' });
+            return null;
+        }
+        const rows = ((g && g.values) || []).map((r) => [String(r[0] == null ? '' : r[0]), String(r[1] == null ? '' : r[1]), String(r[2] == null ? '' : r[2])]);
+        const start = Date.parse((rows[2] || [])[2] || '');          // C3 = the first day of the grid
+        return { id, tab: grid, label, rows, start: Number.isNaN(start) ? null : start };
+    }));
+    const seen = new Set();
+    const files = loaded.filter((f) => f && !seen.has(f.id) && seen.add(f.id));
+    if (files.every((f) => f.start != null)) files.sort((a, b) => a.start - b.start);
+    if (DEMO) demoApply(files);
+    files.notConnected = notConnected;
+    return files;
+}
+
+/* ------------------------------------------------------------------ the demo's pretend Optimizer (this browser only) */
+
+function demoState() { try { return JSON.parse(localStorage.getItem(DEMO_KEY) || '{}') || {}; } catch (e) { return {}; } }
+/** { '<fileId>|<row>': { from, to, at } } - the names this browser has "written" to the pretend Optimizer. */
+export function demoChanges() { return demoState().changes || {}; }
+export function demoReset() { try { localStorage.removeItem(DEMO_KEY); } catch (e) { /* nothing to reset */ } }
+export function demoApply(files) {
+    const changes = demoChanges();
+    for (const f of files) {
+        for (const key of Object.keys(changes)) {
+            const cut = key.lastIndexOf('|');
+            const row = Number(key.slice(cut + 1));
+            if (key.slice(0, cut) === f.id && f.rows[row - 1]) f.rows[row - 1][2] = changes[key].to;
+        }
+    }
+}
+function demoWrite(changes) {
+    const state = demoState();
+    state.changes = state.changes || {};
+    for (const c of changes) {
+        const key = c.fileId + '|' + c.row;
+        const first = state.changes[key];
+        state.changes[key] = { from: first ? first.from : c.from, to: c.to, at: Date.now() };
+    }
+    localStorage.setItem(DEMO_KEY, JSON.stringify(state));
+}
+
+/** Writes the names. Demo: into the pretend copy. Real: through the Google web app (not connected yet). */
+async function send(changes) {
+    if (!changes.length) return;
+    if (DEMO) { demoWrite(changes); return; }
+    throw new Error('The Optimizer is not connected yet.');
+}
+
+/* ------------------------------------------------------------------ the rules */
+
+/** The name the portal gives a casting: the phase on a job with phases, else the project name; then the cast. */
+export function portalNameOf(job, cast) {
+    const top = (job.phased && cast.phaseName) ? cast.phaseName : clean(job.name);
+    return top ? top + ' Cast #' + trim(cast.number) : '';
+}
+
+/**
+ * Where the job stands in the Optimizers.
+ *   job   = { number, name, phased, phases: [{ id, name }], castings: [{ id, number, phaseId }] }
+ *   files = loadOptimizers()
+ * -> { job, casts: [{ id, number, phaseId, phaseName, want, rows, near, state }], orphans, nearJobRows, months, anyRow }
+ *    state: 'synced' | 'different' | 'missing' | 'twice' | 'nonumber' | 'noname'
+ */
+export function optimizerStatus(job, files) {
+    const jobNum = trim(job.number);
+    const rows = [], nearJobRows = [];
+    files.forEach((f) => f.rows.forEach((r, i) => {
+        if (i < FIRST_ROW - 1) return;
+        const a = trim(r[0]), b = trim(r[1]);
+        if (!a || !b) return;
+        if (a === jobNum) rows.push({ file: f, row: i + 1, cast: b, name: r[2] });
+        else if (loose(a) === loose(jobNum)) nearJobRows.push({ file: f, row: i + 1, job: a, cast: b, name: r[2] });
+    }));
+    const phaseName = new Map((job.phases || []).map((p) => [p.id, clean(p.name)]));
+    const times = new Map();
+    (job.castings || []).forEach((c) => { const n = trim(c.number); times.set(n, (times.get(n) || 0) + 1); });
+    const casts = (job.castings || []).map((c) => {
+        const number = trim(c.number);
+        const pn = job.phased ? (phaseName.get(c.phaseId) || '') : '';
+        const want = portalNameOf(job, { number, phaseName: pn });
+        const mine = number ? rows.filter((r) => r.cast === number) : [];
+        const near = number ? rows.filter((r) => r.cast !== number && loose(r.cast) === loose(number)) : [];
+        let state;
+        if (!number) state = 'nonumber';
+        else if (times.get(number) > 1) state = 'twice';
+        else if (!mine.length) state = 'missing';
+        else if (!want) state = 'noname';
+        else state = mine.every((r) => r.name === want) ? 'synced' : 'different';
+        return { id: c.id, number, phaseId: c.phaseId || null, phaseName: pn, want, rows: mine, near, state };
+    });
+    const known = new Set(casts.map((c) => c.number));
+    const orphans = rows.filter((r) => !known.has(r.cast)).map((r) => ({ ...r, near: (casts.find((c) => loose(c.number) === loose(r.cast)) || {}).number || '' }));
+    return { job: jobNum, casts, orphans, nearJobRows, months: [...new Set(rows.map((r) => r.file.label))], anyRow: rows.length > 0, files };
+}
+
+/** The name cells to rewrite for the ticked casts. */
+function planChanges(status, ids) {
+    const out = [];
+    status.casts.filter((c) => ids.has(c.id) && c.state === 'different').forEach((c) => {
+        c.rows.filter((r) => r.name !== c.want).forEach((r) => out.push({ fileId: r.file.id, fileLabel: r.file.label, tab: r.file.tab, row: r.row, cast: c.number, from: r.name, to: c.want }));
+    });
+    return out;
+}
+
+function whyNot(status, c) {
+    if (c.state === 'twice') return 'Cast number "' + c.number + '" is used in more than one phase of this job in the portal. Cast numbers must be different in every phase.';
+    if (c.state === 'nonumber') return 'This casting has no cast number in the portal.';
+    if (c.state === 'noname') return 'The portal has no project name for this job.';
+    if (c.near.length) return 'The Optimizer has cast "' + c.near[0].cast + '" for this job (' + c.near[0].file.label + ', row ' + c.near[0].row + '), the portal says "' + c.number + '". Capital letters and spaces count.';
+    if (!status.anyRow) return 'No job ' + status.job + ' in the connected Optimizers.';
+    return 'No cast number "' + c.number + '" for job ' + status.job + ' in the connected Optimizers.';
+}
+
+/* ------------------------------------------------------------------ the pop-up */
+
+let hooks = { getJob: () => null, showToast: () => {} };
+let view = null;        // { job, status, picked: Set<castingId>, open: Set<phaseKey> }
+
+const PILL = { synced: ['Synced', 'ok'], different: ['Not synced', 'todo'], missing: ['Not in a connected Optimizer', 'none'], twice: ['Cast number used twice', 'bad'], nonumber: ['No cast number', 'bad'], noname: ['No project name', 'bad'] };
+
+function modal() {
+    let el = document.getElementById('pp-os-modal');
+    if (el) return el;
+    el = document.createElement('div');
+    el.className = 'pp-modal-backdrop';
+    el.id = 'pp-os-modal';
+    el.hidden = true;
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    el.innerHTML = '<div class="pp-modal pp-os-modal">' +
+        '<div class="pp-modal-header"><h2>Sync Optimizer Names</h2><button type="button" class="pp-modal-close" data-os="close" aria-label="Close">&times;</button></div>' +
+        '<div class="pp-modal-body pp-os-body" id="pp-os-body"></div>' +
+        '<div class="pp-modal-actions" id="pp-os-actions"></div></div>';
+    document.body.appendChild(el);
+    el.addEventListener('click', (e) => {
+        if (e.target === el) return close();
+        const act = e.target.closest('[data-os]');
+        if (!act) return;
+        const what = act.dataset.os;
+        if (what === 'close') close();
+        else if (what === 'toggle') { const k = act.dataset.key; view.open.has(k) ? view.open.delete(k) : view.open.add(k); drawPick(); }
+        else if (what === 'sync') runSync();
+        else if (what === 'back') reload();
+        else if (what === 'retry') reload();
+    });
+    el.addEventListener('change', (e) => {
+        const box = e.target;
+        if (!view || !box.matches('input[type=checkbox]')) return;
+        const ids = box.dataset.cast ? [box.dataset.cast]
+            : box.dataset.phase !== undefined ? view.status.casts.filter((c) => (c.phaseId || '') === box.dataset.phase).map((c) => c.id)
+            : box.dataset.all !== undefined ? view.status.casts.map((c) => c.id) : [];
+        ids.forEach((id) => (box.checked ? view.picked.add(id) : view.picked.delete(id)));
+        drawPick();
+    });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !el.hidden) close(); });
+    return el;
+}
+function close() { const el = document.getElementById('pp-os-modal'); if (el) el.hidden = true; view = null; }
+const body = () => document.getElementById('pp-os-body');
+const actions = () => document.getElementById('pp-os-actions');
+const demoLink = (job) => DEMO ? '<a class="pp-os-demo-link" href="optimizer-demo.html?job=' + encodeURIComponent(job) + '" target="optimizer-demo">Open the pretend Optimizer</a>' : '';
+const demoNote = (job) => DEMO ? '<div class="pp-os-demo">DEMO: the Optimizer here is a pretend copy in this browser. The real sheet is only read, never written. ' + demoLink(job) + '</div>' : '';
+
+export function initOptimizerSync(opts) { hooks = { ...hooks, ...(opts || {}) }; }
+
+export async function openOptimizerSync() {
+    const job = hooks.getJob();
+    if (!job || !trim(job.number)) return;
+    const el = modal();
+    el.hidden = false;
+    view = { job, status: null, picked: new Set(), open: null };
+    await reload();
+}
+
+async function reload() {
+    if (!view) return;
+    const job = view.job = hooks.getJob() || view.job;
+    body().innerHTML = '<p class="pp-modal-hint">Reading the Optimizer&hellip;</p>';
+    actions().innerHTML = '<button type="button" class="pp-secondary-btn" data-os="close">Cancel</button>';
+    try {
+        const files = await loadOptimizers();
+        if (!view) return;
+        view.status = optimizerStatus(job, files);
+        view.picked = new Set([...view.picked].filter((id) => view.status.casts.some((c) => c.id === id)));
+        // a phase opens by itself when it has something in the Optimizer
+        if (!view.open) view.open = new Set(view.status.casts.filter((c) => c.rows.length).map((c) => c.phaseId || ''));
+        drawPick();
+    } catch (err) {
+        if (!view) return;
+        body().innerHTML = '<p class="pp-os-error">The Optimizer could not be read: ' + esc(err && err.message ? err.message : err) + '</p>';
+        actions().innerHTML = '<button type="button" class="pp-secondary-btn" data-os="close">Close</button><button type="button" class="pp-primary-btn" data-os="retry">Try again</button>';
+    }
+}
+
+function castRow(c) {
+    const pill = PILL[c.state] || PILL.missing;
+    let detail = '';
+    if (c.state === 'different') {
+        const off = c.rows.filter((r) => r.name !== c.want);
+        detail = 'Optimizer now: &ldquo;' + esc(clean(off[0].name) || '(empty)') + '&rdquo;' + (off.length > 1 ? ' (+' + (off.length - 1) + ' more)' : '') + ' &middot; ' + esc([...new Set(c.rows.map((r) => r.file.label))].join(', '));
+    } else if (c.state === 'synced') {
+        detail = esc([...new Set(c.rows.map((r) => r.file.label))].join(', '));
+    } else if (c.state === 'missing' && c.near.length) {
+        detail = 'Optimizer has cast &ldquo;' + esc(c.near[0].cast) + '&rdquo;: capital letters and spaces count';
+    } else if (c.state === 'twice') {
+        detail = 'the same cast number is in more than one phase';
+    }
+    return '<label class="pp-os-cast s-' + c.state + '"><input type="checkbox" data-cast="' + esc(c.id) + '"' + (view.picked.has(c.id) ? ' checked' : '') + '>' +
+        '<span class="pp-os-num">' + esc(c.number || '?') + '</span>' +
+        '<span class="pp-os-want"><b>' + esc(c.want || '(no name)') + '</b>' + (detail ? '<small>' + detail + '</small>' : '') + '</span>' +
+        '<span class="pp-os-pill p-' + pill[1] + '">' + pill[0] + '</span></label>';
+}
+const tally = (casts) => {
+    const n = (s) => casts.filter((c) => c.state === s).length;
+    const bad = casts.length - n('synced') - n('different') - n('missing');
+    return [n('synced') ? n('synced') + ' synced' : '', n('different') ? n('different') + ' not synced' : '', n('missing') ? n('missing') + ' not in a connected Optimizer' : '', bad ? bad + ' cannot sync' : ''].filter(Boolean).join(' &middot; ') || 'no castings';
+};
+
+function drawPick() {
+    const { job, status, picked } = view;
+    const casts = status.casts;
+    const all = casts.length > 0 && casts.every((c) => picked.has(c.id));
+    let list = '';
+    if (job.phased) {
+        const groups = (job.phases || []).map((p) => ({ key: p.id, name: clean(p.name) }));
+        if (casts.some((c) => !c.phaseId || !groups.some((g) => g.key === c.phaseId))) groups.push({ key: '', name: 'No phase' });
+        list = groups.map((g) => {
+            const mine = casts.filter((c) => (g.key === '' ? (!c.phaseId || !groups.some((x) => x.key && x.key === c.phaseId)) : c.phaseId === g.key));
+            const on = mine.length > 0 && mine.every((c) => picked.has(c.id));
+            const some = !on && mine.some((c) => picked.has(c.id));
+            const open = view.open.has(g.key);
+            return '<div class="pp-os-group"><div class="pp-os-phase">' +
+                '<button type="button" class="pp-os-caret" data-os="toggle" data-key="' + esc(g.key) + '" aria-label="Show or hide the castings">' + (open ? '&#9662;' : '&#9656;') + '</button>' +
+                '<label><input type="checkbox" data-phase="' + esc(g.key) + '"' + (on ? ' checked' : '') + (some ? ' data-some="1"' : '') + (mine.length ? '' : ' disabled') + '> <b>' + esc(g.name) + '</b></label>' +
+                '<span class="pp-os-phase-sum">' + plural(mine.length, 'cast') + ': ' + tally(mine) + '</span></div>' +
+                (open ? '<div class="pp-os-casts">' + (mine.map(castRow).join('') || '<div class="pp-os-empty">No castings in this phase.</div>') + '</div>' : '') + '</div>';
+        }).join('');
+    } else {
+        list = '<div class="pp-os-casts flat">' + (casts.map(castRow).join('') || '<div class="pp-os-empty">This job has no castings in the portal yet.</div>') + '</div>';
+    }
+    const where = status.anyRow ? 'This job is in: ' + esc(status.months.join(', ')) : 'Job ' + esc(status.job) + ' is not in any connected Optimizer';
+    const off = status.files.notConnected || [];
+    const connected = '<div class="pp-os-sheets"><b>Optimizers connected to the Live List:</b> ' + (esc(status.files.map((f) => f.label).join(', ')) || 'none') +
+        (off.length ? '<span class="off">Not connected: ' + off.map((o) => esc(o.label) + ' (' + esc(o.why) + ')').join('; ') + '</span>' : '') + '</div>';
+    body().innerHTML =
+        '<p class="pp-modal-hint">Puts the portal&rsquo;s names on this job&rsquo;s rows in the Optimizer. Rows are found by job number and cast number. Only the name line changes: the line under it, the hours and the tasks are not touched.</p>' +
+        demoNote(status.job) + connected +
+        '<div class="pp-os-sum"><b>' + esc(status.job) + '</b> ' + esc(clean(job.name)) + '<span>' + where + '</span><span>' + tally(casts) + '</span></div>' +
+        (status.nearJobRows.length ? '<div class="pp-os-warn">The Optimizer has job number &ldquo;' + esc(status.nearJobRows[0].job) + '&rdquo; (' + esc(status.nearJobRows[0].file.label) + ', row ' + status.nearJobRows[0].row + '). The portal says &ldquo;' + esc(status.job) + '&rdquo;. Capital letters and spaces count, so those rows are not found.</div>' : '') +
+        '<label class="pp-os-all"><input type="checkbox" data-all="1"' + (all ? ' checked' : '') + (casts.length ? '' : ' disabled') + '> Entire job</label>' +
+        '<div class="pp-os-list">' + list + '</div>';
+    body().querySelectorAll('input[data-some]').forEach((b) => { b.indeterminate = true; });
+    const allBox = body().querySelector('input[data-all]');
+    if (allBox && !all && picked.size) allBox.indeterminate = true;
+    actions().innerHTML = '<button type="button" class="pp-secondary-btn" data-os="close">Cancel</button>' +
+        '<button type="button" class="pp-primary-btn" data-os="sync"' + (picked.size ? '' : ' disabled') + '>Sync selected' + (picked.size ? ' (' + picked.size + ')' : '') + '</button>';
+}
+
+async function runSync() {
+    if (!view || !view.picked.size) return;
+    const { status, picked } = view;
+    const chosen = status.casts.filter((c) => picked.has(c.id));
+    const changes = planChanges(status, picked);
+    actions().querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    try {
+        await send(changes);
+    } catch (err) {
+        hooks.showToast('Not synced: ' + (err && err.message ? err.message : err), 'error', 6000);
+        drawPick();
+        return;
+    }
+    drawReport(status, chosen, changes);
+}
+
+function drawReport(status, chosen, changes) {
+    const already = chosen.filter((c) => c.state === 'synced');
+    const not = chosen.filter((c) => c.state !== 'synced' && c.state !== 'different');
+    const head = changes.length
+        ? '<div class="pp-os-done ok">' + plural(changes.length, 'name') + ' changed in the Optimizer.</div>'
+        : '<div class="pp-os-done">' + (not.length && !already.length ? 'Nothing was synced.' : 'Nothing needed to change.') + '</div>';
+    const section = (title, n, html, cls) => n ? '<h3 class="pp-os-h ' + (cls || '') + '">' + title + ' (' + n + ')</h3>' + html : '';
+    const off = status.files.notConnected || [];
+    const sheetsLine = '<div class="pp-os-sheets"><b>Optimizers looked at (connected to the Live List):</b> ' + (esc(status.files.map((f) => f.label).join(', ')) || 'none') +
+        (off.length ? '<span class="off">Not connected: ' + off.map((o) => esc(o.label) + ' (' + esc(o.why) + ')').join('; ') + '</span>' : '') + '</div>';
+    body().innerHTML = head + sheetsLine +
+        section('Changed', changes.length, '<table class="pp-os-table"><thead><tr><th>Optimizer</th><th>Row</th><th>Was</th><th>Now</th></tr></thead><tbody>' +
+            changes.map((c) => '<tr><td>' + esc(c.fileLabel) + '</td><td>' + c.row + '</td><td class="was">' + esc(clean(c.from) || '(empty)') + '</td><td class="now">' + esc(c.to) + '</td></tr>').join('') + '</tbody></table>', 'ok') +
+        section('Not synced', not.length, '<ul class="pp-os-ul">' + not.map((c) => '<li><b>' + esc((c.phaseName ? c.phaseName + ' : ' : '') + 'Cast ' + (c.number || '?')) + '</b> ' + esc(whyNot(status, c)) + '</li>').join('') + '</ul>' +
+            (not.some((c) => c.state === 'missing') ? '<p class="pp-os-foot">A cast that is scheduled in another month is found once that month&rsquo;s Optimizer is connected to the Live List. Sync again then.</p>' : ''), 'bad') +
+        section('Already right', already.length, '<ul class="pp-os-ul">' + already.map((c) => '<li>' + esc(c.want) + '</li>').join('') + '</ul>') +
+        section('In the Optimizer under this job, not in the portal', status.orphans.length, '<ul class="pp-os-ul">' + status.orphans.map((r) => '<li><b>Cast ' + esc(r.cast) + '</b> &ldquo;' + esc(clean(r.name)) + '&rdquo; (' + esc(r.file.label) + ', row ' + r.row + ')' +
+            (r.near ? '. The portal has cast &ldquo;' + esc(r.near) + '&rdquo;: capital letters and spaces count.' : '. The portal has no casting with this number.') + '</li>').join('') + '</ul>', 'bad');
+    actions().innerHTML = demoLink(status.job) + '<button type="button" class="pp-secondary-btn" data-os="back">Back to the list</button><button type="button" class="pp-primary-btn" data-os="close">Close</button>';
+    if (changes.length) hooks.showToast(plural(changes.length, 'Optimizer name') + ' synced', 'success', 3000);
+}

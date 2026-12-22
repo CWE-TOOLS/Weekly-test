@@ -1,374 +1,634 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
-<title>Optimizer name sync - DEMO</title>
-<style>
-  :root { --ink:#0f172a; --mute:#64748b; --line:#cbd5e1; --bg:#f1f5f9; --card:#fff; --navy:#1e3a8a; --green:#16a34a; --amber:#b45309; --red:#b91c1c; }
-  * { box-sizing: border-box; }
-  body { margin:0; font:14px/1.4 "Segoe UI", Arial, sans-serif; color:var(--ink); background:var(--bg); }
-  .demo-band { background:#7c2d12; color:#fff; padding:8px 16px; font-weight:600; }
-  .demo-band small { font-weight:400; opacity:.9; display:block; }
-  header { background:var(--card); border-bottom:1px solid var(--line); padding:10px 16px; display:flex; flex-wrap:wrap; gap:10px 14px; align-items:center; position:sticky; top:0; z-index:5; }
-  header h1 { font-size:17px; margin:0 10px 0 0; }
-  button { font:inherit; padding:6px 12px; border:1px solid var(--line); border-radius:6px; background:#fff; cursor:pointer; }
-  button:hover { background:#f8fafc; }
-  button.primary { background:var(--navy); border-color:var(--navy); color:#fff; font-weight:600; }
-  button.primary:hover { background:#1e40af; }
-  button.small { padding:2px 8px; font-size:12px; }
-  select, input[type=text] { font:inherit; padding:5px 7px; border:1px solid var(--line); border-radius:6px; background:#fff; }
-  label.inline { display:inline-flex; gap:6px; align-items:center; }
-  .status { color:var(--mute); font-size:13px; }
-  main { display:grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap:14px; padding:14px 16px; align-items:start; }
-  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
-  section.panel { background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
-  .panel > h2 { margin:0; padding:9px 12px; font-size:14px; letter-spacing:.03em; text-transform:uppercase; color:#fff; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
-  .panel > h2 small { text-transform:none; letter-spacing:0; font-weight:400; opacity:.9; }
-  .sheet > h2 { background:#166534; } .portal > h2 { background:var(--navy); } .log > h2 { background:#334155; }
-  .tools { padding:8px 12px; display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; border-bottom:1px solid var(--line); background:#f8fafc; }
-  .scroll { max-height: calc(100vh - 250px); min-height:260px; overflow:auto; }
-  table.grid { border-collapse:collapse; width:100%; }
-  table.grid th { position:sticky; top:0; background:#e2e8f0; text-align:left; padding:5px 6px; font-size:12px; z-index:1; }
-  table.grid td { border-top:1px solid #e2e8f0; padding:2px 4px; vertical-align:top; }
-  table.grid tr.name td { border-top:2px solid #94a3b8; background:#fdf2f2; }
-  table.grid tr.desc td { background:#fff; }
-  td.rownum { color:var(--mute); font-size:11px; width:34px; text-align:right; padding-top:7px; }
-  td.cell { position:relative; }
-  td.cell input { width:100%; border:1px solid transparent; background:transparent; padding:4px 5px; border-radius:4px; }
-  td.cell input:hover { border-color:var(--line); } td.cell input:focus { border-color:var(--navy); background:#fff; outline:none; }
-  tr.name td.cell input.nm { font-weight:600; }
-  td.job { width:86px; } td.cast { width:76px; } td.state { width:150px; font-size:12px; padding-top:7px; white-space:nowrap; }
-  td.cell.changed input { background:#dcfce7; border-color:#86efac; }
-  td.cell.hasnote::after { content:""; position:absolute; top:0; right:0; border-style:solid; border-width:0 9px 9px 0; border-color:transparent #f59e0b transparent transparent; }
-  td.cell.warn::after { border-right-color:#dc2626; }
-  .notetext { font-size:12px; color:var(--amber); padding:0 5px 4px; font-style:italic; }
-  .notetext.warn { color:var(--red); }
-  body:not(.shownotes) .notetext { display:none; }
-  .pill { display:inline-block; padding:1px 8px; border-radius:999px; font-weight:600; font-size:11px; }
-  .pill.ok { background:#dcfce7; color:#166534; } .pill.no { background:#e2e8f0; color:#475569; } .pill.near { background:#fee2e2; color:#991b1b; } .pill.new { background:#dbeafe; color:#1e40af; margin-left:4px; }
-  .job-card { border-top:1px solid var(--line); }
-  .job-card > summary { padding:7px 12px; cursor:pointer; display:flex; gap:8px; align-items:center; list-style:none; }
-  .job-card > summary::-webkit-details-marker { display:none; }
-  .job-card > summary::before { content:"\25B8"; color:var(--mute); } .job-card[open] > summary::before { content:"\25BE"; }
-  .job-num { background:#dcfce7; color:#166534; border-radius:999px; padding:0 8px; font-weight:700; font-size:12px; }
-  .job-body { padding:4px 12px 12px 30px; }
-  .job-body .row { display:flex; gap:8px; align-items:center; margin:4px 0; }
-  .job-body .row > span.lab { width:96px; color:var(--mute); font-size:12px; flex:none; }
-  .job-body input[type=text] { flex:1; min-width:0; }
-  .job-body .castrow input.cn { flex:0 0 74px; } .job-body .castrow select { flex:0 0 150px; max-width:150px; }
-  .phase-tag { background:#fed7aa; color:#7c2d12; border-radius:999px; padding:0 8px; font-size:11px; font-weight:700; }
-  .log .body { padding:8px 12px; font-size:13px; max-height:240px; overflow:auto; }
-  .log .body .run { font-weight:700; margin-top:6px; }
-  .log .body .ch { padding-left:14px; } .log .body .ch b { font-weight:600; } .log .body .from { color:var(--mute); text-decoration:line-through; }
-  .try { grid-column: 1 / -1; }
-  .try ol { margin:8px 12px 12px 32px; padding:0; } .try li { margin:3px 0; }
-  .try > h2 { background:#475569; }
-  .wide { grid-column: 1 / -1; }
-  #err { background:#fee2e2; color:#991b1b; padding:8px 16px; display:none; white-space:pre-wrap; }
-</style>
-</head>
-<body>
-<div class="demo-band">DEMO PAGE &mdash; nothing here is saved anywhere.
-  <small>It reads the real Optimizer sheet and the real portal once when it opens. After that everything happens in this browser tab only. The sheet, the portal, the weekly and the board are never written to. Refresh the page to start again.</small>
-</div>
-<div id="err"></div>
-<header>
-  <h1>Optimizer name sync</h1>
-  <label class="inline">Optimizer <select id="month"></select></label>
-  <button id="preview" title="Lists what a run would change. Changes nothing.">Preview</button>
-  <button id="sync" class="primary" title="One run of the script, now">Sync now</button>
-  <label class="inline" title="The real script runs every 5 minutes. Here it is every 10 seconds so you can watch it."><input type="checkbox" id="auto"> Run by itself <span id="countdown" class="status"></span></label>
-  <label class="inline"><input type="checkbox" id="shownotes" checked> Show the cell notes</label>
-  <button id="reset" title="Throw away everything done here and read the real sheet and portal again">Start over</button>
-  <span id="status" class="status">Loading&hellip;</span>
-</header>
-<main>
-  <section class="panel try wide">
-    <h2>Things to try</h2>
-    <ol>
-      <li>Press <b>Sync now</b>. Every row whose job number and cast number are in the portal gets the portal's name. Green cells are what changed. The orange corner is a note with what was typed before. The line under the name is never touched.</li>
-      <li>On the right, open a job and <b>rename a phase</b> (or the project). Press Sync now: the Optimizer follows.</li>
-      <li>On the left press <b>+ Add a row</b>, type a job number, a cast number the portal does not have yet, and any name. Sync: the row stays as typed. Now add that casting on the right (<b>+ Add a casting</b>) and sync again: the name follows.</li>
-      <li>Change a cast number on the left to small letters (for example <b>t5</b>). Sync: the row is not renamed and a red-corner note says why.</li>
-      <li>Retype a synced name by hand. Sync: the portal name comes back.</li>
-    </ol>
-  </section>
-
-  <section class="panel sheet">
-    <h2>Optimizer <small id="sheet-title">(pretend copy)</small></h2>
-    <div class="tools">
-      <button id="addrow">+ Add a row</button>
-      <label class="inline">Find <input type="text" id="find" placeholder="job number or name" size="18"></label>
-      <span id="counts" class="status"></span>
-    </div>
-    <div class="scroll"><table class="grid"><thead><tr><th></th><th>Project #</th><th>Cast</th><th>Name (the line under it stays as typed)</th><th>Portal</th></tr></thead><tbody id="rows"></tbody></table></div>
-  </section>
-
-  <section class="panel portal">
-    <h2>Portal <small>(pretend copy: only the jobs on this Optimizer)</small></h2>
-    <div class="tools">
-      <button id="addjob">+ Add a job</button>
-      <span class="status">Change a name here, then sync.</span>
-    </div>
-    <div class="scroll" id="jobs"></div>
-  </section>
-
-  <section class="panel log wide">
-    <h2>What the script did <small>(the same lines the real script writes to its log)</small></h2>
-    <div class="body" id="log">Nothing yet. Press Preview or Sync now.</div>
-  </section>
-</main>
-
-<script type="module">
-// ---------------------------------------------------------------------------------------------------------------
-// The page keeps a pretend sheet (GRID) and a pretend portal (PORTAL) in memory and runs the REAL script on them:
-// SpreadsheetApp / UrlFetchApp / LockService / Logger below are stand-ins that only touch that memory.
-// The only network traffic of this page: GET requests when it opens (the Sheets API and the portal's read API).
-// ---------------------------------------------------------------------------------------------------------------
-const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const fail = (e) => { const b = $('err'); b.style.display = 'block'; b.textContent = 'Could not load: ' + (e && e.message ? e.message : e); $('status').textContent = ''; };
-
-let KEYS = null, MONTHS = [], GRID = null, PORTAL = null, LOGLINES = [], CHANGED = new Set(), ADDED = new Set(), WRITES = 0;
-const WEEKLY = '1ReBnudzH_QAY6e45wwpf_sHd2OF1Akkppm0S7NmZ_ws';
-
-async function sheetsGet(path) {
-  const r = await fetch('https://sheets.googleapis.com/v4/spreadsheets/' + path + (path.includes('?') ? '&' : '?') + 'key=' + KEYS.sheets);
-  if (!r.ok) throw new Error('Google Sheets answered ' + r.status);
-  return r.json();
-}
-async function portalGet(path) {
-  const r = await fetch(KEYS.url + '/rest/v1/' + path, { headers: { apikey: KEYS.anon, Authorization: 'Bearer ' + KEYS.anon } });
-  if (!r.ok) throw new Error('The portal answered ' + r.status);
-  return r.json();
-}
-const idOf = (u) => { const m = String(u || '').match(/\/d\/([A-Za-z0-9_-]+)/); return m ? m[1] : String(u || '').trim(); };
-
-async function loadMonths() {
-  const e = await sheetsGet(WEEKLY + '/values/' + encodeURIComponent("'Primary Live List 2'!E1:E4"));
-  const tabs = (e.values || []).map((r) => (r[0] || '').trim()).filter(Boolean);
-  const out = [];
-  for (const tab of tabs) {
-    const f = await sheetsGet(WEEKLY + '/values/' + encodeURIComponent("'" + tab.replace(/'/g, "''") + "'!F1"));
-    const id = idOf(((f.values || [[]])[0] || [])[0]);
-    if (id) out.push({ tab, id });
-  }
-  return out;
-}
-async function loadGrid(month) {
-  const t = await sheetsGet(month.id + '/values/' + encodeURIComponent("'Task List'!F2"));
-  const gridTab = (((t.values || [[]])[0] || [])[0] || '').trim();
-  const j = await sheetsGet(month.id + '?ranges=' + encodeURIComponent("'" + gridTab.replace(/'/g, "''") + "'!A1:C1300") +
-    '&fields=' + encodeURIComponent('properties.title,sheets(data(rowData(values(formattedValue,note,userEnteredValue))))'));
-  const rd = (((j.sheets || [])[0] || {}).data || [{}])[0].rowData || [];
-  const rows = rd.map((r) => { const v = r.values || []; const g = (i, k) => (v[i] && v[i][k]) || ''; return { a: g(0, 'formattedValue'), b: g(1, 'formattedValue'), c: g(2, 'formattedValue'), f: (v[2] && v[2].userEnteredValue && v[2].userEnteredValue.formulaValue) || '', n: g(2, 'note') }; });
-  while (rows.length && !(rows[rows.length - 1].a || rows[rows.length - 1].b || rows[rows.length - 1].c)) rows.pop();
-  return { title: j.properties.title, tab: gridTab, rows };
-}
-async function loadPortal(grid) {
-  const jobs = new Set();
-  grid.rows.forEach((r, i) => { if (i >= 5 && r.a.trim() && r.b.trim()) { jobs.add(r.a.trim()); jobs.add(r.a.trim().toUpperCase()); jobs.add(r.a.trim().toLowerCase()); } });
-  const list = encodeURIComponent('(' + [...jobs].map((j) => '"' + j.replace(/["\\]/g, '') + '"').join(',') + ')');
-  if (!jobs.size) return { projects: [], phases: [], castings: [] };
-  const [projects, phases, castings] = await Promise.all([
-    portalGet('projects?select=project_number,project_name,phases_enabled&project_number=in.' + list),
-    portalGet('project_phases?select=id,phase_name,project_number,sort_order&project_number=in.' + list + '&order=sort_order'),
-    portalGet('project_castings?select=project_number,casting_number,phase_id,description,sort_order&project_number=in.' + list + '&order=sort_order')
-  ]);
-  return { projects, phases, castings };
-}
-
-// ---- stand-ins for the Google services the script uses (memory only) ----
-function sheetOver(cellsOf) {
-  return {
-    getLastRow: () => cellsOf().length,
-    getRange(r, c, nr, nc) {
-      nr = nr || 1; nc = nc || 1;
-      const pick = (fn) => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, k) => fn(cellsOf()[r - 1 + i] || {}, c + k)));
-      const rng = {
-        getDisplayValues: () => pick((row, col) => String((col === 1 ? row.a : col === 2 ? row.b : col === 3 ? row.c : row['x' + col]) || '')),
-        getFormulas: () => pick((row, col) => (col === 3 ? (row.f || '') : '')),
-        getNotes: () => pick((row, col) => (col === 3 ? (row.n || '') : '')),
-        setNumberFormat: () => rng,
-        setValue(v) { if (c !== 3) throw new Error('The script tried to write outside column C'); GRID.rows[r - 1].c = String(v); GRID.rows[r - 1].f = ''; CHANGED.add(r); WRITES++; return rng; },
-        setNote(v) { if (c !== 3) throw new Error('The script tried to write outside column C'); GRID.rows[r - 1].n = String(v); WRITES++; return rng; }
-      };
-      return rng;
-    }
+<script>
+(function () {
+  window.__OPT_SYNC_DEMO = true;      // Sync Optimizer Names works on a pretend Optimizer kept in this browser
+  // No refresh signal leaves this page: a live portal must never reload because of something tried here.
+  try {
+    var realWsSend = window.WebSocket.prototype.send;
+    window.WebSocket.prototype.send = function (data) {
+      if (/supabase\.co/i.test(String(this.url || '')) && (typeof data !== 'string' || /"event"\s*:\s*"broadcast"|,\s*"broadcast"\s*,\s*\{/.test(data))) { console.info('[demo] refresh signal not sent'); return; }
+      return realWsSend.apply(this, arguments);
+    };
+  } catch (e) {}
+  var realFetch = window.fetch.bind(window);
+  var TEST_SHEET = '';
+  var MILL_MOVES = [];   // preview only: [job, cast, day] Mill staging notes shown as Parts (the real rename runs after the sheet swap)   // set when this copy reads a different Google Sheet: it must not share the live cache
+  // Diagnostics: name any element / XHR request that fails, since the pane's console hides the URL.
+  window.addEventListener('error', function (e) {
+    var t = e.target; var u = t && (t.src || t.href);
+    if (u) console.warn('[test copy] resource failed: ' + (t.tagName || '?') + ' ' + u);
+  }, true);
+  var xo = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (m, u) {
+    this.addEventListener('loadend', function () { if (this.status >= 400) console.warn('[test copy] XHR ' + this.status + ' ' + m + ' ' + String(u).slice(0, 200)); });
+    return xo.apply(this, arguments);
   };
-}
-window.SpreadsheetApp = {
-  openById: () => ({
-    getName: () => GRID.title + ' (pretend copy)',
-    getSheetByName: (name) => name === 'Task List' ? sheetOver(() => [{}, { x6: GRID.tab }]) : name === GRID.tab ? sheetOver(() => GRID.rows) : null
-  }),
-  flush() {}
-};
-window.UrlFetchApp = {
-  fetch(url) {
-    const m = String(url).match(/\/rest\/v1\/([a-z_]+)\?(.*)$/); const table = m && m[1];
-    const q = decodeURIComponent((m && m[2]) || ''); const inList = (q.match(/project_number=in\.\((.*)\)/) || [])[1] || '';
-    const want = new Set(inList.split(',').map((s) => s.replace(/^"|"$/g, '')));
-    const src = table === 'projects' ? PORTAL.projects : table === 'project_phases' ? PORTAL.phases : table === 'project_castings' ? PORTAL.castings : [];
-    const rows = src.filter((r) => want.has(String(r.project_number)));
-    return { getResponseCode: () => 200, getContentText: () => JSON.stringify(rows) };
+  var blocked = 0;
+  // Rows that belong to the 0860 "Test" casting (inventory / components), learned from what the database returns:
+  // edits and deletes of those rows save for real too, so an Import Remakes there can be tried and cleaned up.
+  var testRows = {};
+  function learn(url, res) {
+    if (!/\/rest\/v1\/(casting_inventory|casting_components)/i.test(url) || !res || !res.ok) return res;
+    try { res.clone().json().then(function (j) { (Array.isArray(j) ? j : [j]).forEach(function (r) { if (r && r.casting_id === '1a836a86-2709-4447-b604-d8e8a887bd0b' && r.id) testRows[r.id] = 1; }); }).catch(function () {}); } catch (e) {}
+    return res;
   }
-};
-window.LockService = { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) };
-window.Logger = { log: (s) => LOGLINES.push(String(s)) };
-window.ScriptApp = { getProjectTriggers: () => [], deleteTrigger() {}, newTrigger() { throw new Error('not in the demo'); } };
-
-// ---- drawing ----
-function portalIndex() { return window.buildPortal_(PORTAL.projects, PORTAL.phases, PORTAL.castings); }
-function stateOf(row, idx) {
-  const job = row.a.trim(), cast = row.b.trim(); const pj = idx.jobs[job];
-  if (!pj) return (idx.looseJobs[window.loose_(job)] || []).length ? ['near', 'job: capitals / spaces'] : ['no', 'job not in the portal'];
-  const l = pj.casts[cast] || [];
-  if (l.length === 1) return ['ok', 'connected'];
-  if (l.length > 1) return ['near', 'cast in two phases'];
-  return (pj.loose[window.loose_(cast)] || []).length ? ['near', 'cast: capitals / spaces'] : ['no', 'cast not in the portal yet'];
-}
-function drawSheet() {
-  const idx = portalIndex(); const find = $('find').value.trim().toLowerCase();
-  const html = []; let total = 0, ok = 0;
-  const order = [];
-  GRID.rows.forEach((row, i) => { if (i >= 5 && row.a.trim() && row.b.trim()) order.push(i); });
-  order.sort((x, y) => (ADDED.has(y) - ADDED.has(x)) || (x - y));
-  // rows the person is still typing (job or cast empty) that were added here
-  [...ADDED].filter((i) => !order.includes(i)).sort((x, y) => y - x).forEach((i) => order.unshift(i));
-  for (const i of order) {
-    const row = GRID.rows[i], next = GRID.rows[i + 1]; const hasDesc = next && !next.a.trim() && !next.b.trim();
-    const complete = row.a.trim() && row.b.trim();
-    const st = complete ? stateOf(row, idx) : ['no', 'type a job and a cast number'];
-    if (complete) { total++; if (st[0] === 'ok') ok++; }
-    if (find && !(row.a + ' ' + row.b + ' ' + row.c + ' ' + (hasDesc ? next.c : '')).toLowerCase().includes(find)) continue;
-    const noteCls = (n) => n ? ' hasnote' + (n.indexOf('Portal sync: not connected') === 0 ? ' warn' : '') : '';
-    const noteDiv = (n) => n ? '<div class="notetext' + (n.indexOf('Portal sync: not connected') === 0 ? ' warn' : '') + '">' + esc(n) + '</div>' : '';
-    html.push('<tr class="name"><td class="rownum">' + (i + 1) + '</td>' +
-      '<td class="cell job"><input data-r="' + i + '" data-k="a" value="' + esc(row.a) + '"></td>' +
-      '<td class="cell cast"><input data-r="' + i + '" data-k="b" value="' + esc(row.b) + '"></td>' +
-      '<td class="cell' + (CHANGED.has(i + 1) ? ' changed' : '') + noteCls(row.n) + '" title="' + esc(row.n) + '"><input class="nm" data-r="' + i + '" data-k="c" value="' + esc(row.c) + '" placeholder="name typed by hand">' + noteDiv(row.n) + '</td>' +
-      '<td class="state"><span class="pill ' + st[0] + '">' + esc(st[1]) + '</span>' + (ADDED.has(i) ? '<span class="pill new">added here</span>' : '') + '</td></tr>');
-    if (hasDesc) html.push('<tr class="desc"><td class="rownum">' + (i + 2) + '</td><td></td><td></td>' +
-      '<td class="cell' + (CHANGED.has(i + 2) ? ' changed' : '') + noteCls(next.n) + '" title="' + esc(next.n) + '"><input data-r="' + (i + 1) + '" data-k="c" value="' + esc(next.c) + '" placeholder="line under the name">' + noteDiv(next.n) + '</td><td></td></tr>');
+  // Crates and crate assignments are LET THROUGH (they hit the real database) so trucks/crates can be tried here.
+  function isWrite(url, method, body) {
+    method = (method || 'GET').toUpperCase();
+    if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
+    if (/\/rest\/v1\/(sheets_cache|sheets_cache_status|rpc\/acquire_cache_update_lock|rpc\/release_cache_update_lock)/i.test(url)) return false;   // shared Google Sheets cache: same data whoever refreshes it; without this the board waits 30 s on a stale cache
+    return /\.supabase\.co\//i.test(url) || /sheets\.googleapis\.com|script\.google\.com/i.test(url);
   }
-  $('rows').innerHTML = html.join('');
-  $('counts').textContent = total + ' rows with a job and cast number · ' + ok + ' connected to the portal · ' + (total - ok) + ' not';
-  $('sheet-title').textContent = '(pretend copy of "' + GRID.title + '", tab ' + GRID.tab + ')';
-}
-function drawPortal(keepOpen) {
-  const open = new Set(keepOpen || [...document.querySelectorAll('.job-card[open]')].map((d) => d.dataset.job));
-  const html = [];
-  const projects = PORTAL.projects.slice().sort((a, b) => String(a.project_number).localeCompare(String(b.project_number)));
-  projects.forEach((p) => {
-    const pi = PORTAL.projects.indexOf(p);
-    const phases = PORTAL.phases.filter((ph) => ph.project_number === p.project_number);
-    const casts = PORTAL.castings.filter((c) => c.project_number === p.project_number);
-    html.push('<details class="job-card" data-job="' + esc(p.project_number) + '"' + (open.has(String(p.project_number)) ? ' open' : '') + '><summary><span class="job-num">' + esc(p.project_number) + '</span><b>' + esc(String(p.project_name || '').replace(/\s+/g, ' ')) + '</b>' +
-      (p.phases_enabled ? '<span class="phase-tag">' + phases.length + ' phases</span>' : '') + '<span class="status">' + casts.length + ' castings</span></summary><div class="job-body">' +
-      '<div class="row"><span class="lab">Project name</span><input type="text" data-t="projects" data-i="' + pi + '" data-k="project_name" value="' + esc(String(p.project_name || '').replace(/\s+/g, ' ')) + '"></div>');
-    phases.forEach((ph) => html.push('<div class="row"><span class="lab">Phase name</span><input type="text" data-t="phases" data-i="' + PORTAL.phases.indexOf(ph) + '" data-k="phase_name" value="' + esc(ph.phase_name) + '"></div>'));
-    html.push('<div class="row"><span class="lab">Castings</span><span class="status">cast number' + (p.phases_enabled ? ' · phase' : '') + ' · description</span></div>');
-    casts.forEach((c) => {
-      const ci = PORTAL.castings.indexOf(c);
-      html.push('<div class="row castrow"><span class="lab"></span><input type="text" class="cn" data-t="castings" data-i="' + ci + '" data-k="casting_number" value="' + esc(c.casting_number) + '">' +
-        (p.phases_enabled ? '<select data-t="castings" data-i="' + ci + '" data-k="phase_id">' + phases.map((ph) => '<option value="' + esc(ph.id) + '"' + (ph.id === c.phase_id ? ' selected' : '') + '>' + esc(ph.phase_name) + '</option>').join('') + '</select>' : '') +
-        '<input type="text" data-t="castings" data-i="' + ci + '" data-k="description" value="' + esc(c.description || '') + '" placeholder="casting description"></div>');
+  window.fetch = function (input, init) {
+    var url = typeof input === 'string' ? input : (input && input.url) || '';
+    var method = (init && init.method) || (input && input.method) || 'GET';
+    if (TEST_SHEET && /\/rest\/v1\/(sheets_cache|sheets_cache_status|rpc\/acquire_cache_update_lock|rpc\/release_cache_update_lock)/i.test(url)) {
+      // Different sheet than live: never read or write the shared sheets_cache. Reads miss, the lock is always "ours", writes vanish.
+      if (/acquire_cache_update_lock/i.test(url)) return Promise.resolve(new Response('true', { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      if (/release_cache_update_lock/i.test(url)) return Promise.resolve(new Response('null', { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      if ((method || 'GET').toUpperCase() === 'GET') return Promise.resolve(new Response('{"code":"PGRST116","message":"test copy reads its own sheet, no shared cache"}', { status: 406, headers: { 'Content-Type': 'application/json' } }));
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }
+    var bodyText = (init && typeof init.body === 'string') ? init.body : '';
+    if (!isWrite(url, method, bodyText)) return realFetch(input, init).then(function (res) {
+      learn(url, res);
+      if (MILL_MOVES.length && (method || 'GET').toUpperCase() === 'GET' && /\/rest\/v1\/task_descriptions/i.test(url) && res && res.ok) {
+        return res.clone().json().then(function (j) {
+          var list = Array.isArray(j) ? j : [j]; var n = 0;
+          var urlPn = (decodeURIComponent(url).match(/project_number=eq\.([^&]+)/) || [])[1] || '';   // the portal's per-job query does not select project_number
+          list.forEach(function (r) { var pn = r && (r.project_number || urlPn); if (r && r.department === 'Mill' && MILL_MOVES.some(function (m) { return m[0] === pn && m[1] === r.casting_number && m[2] === String(r.day_number); })) { r.department = 'Parts'; n++; } });
+          if (n) console.info('[test copy] preview: ' + n + ' Mill staging notes shown as Parts');
+          var hh = { 'Content-Type': 'application/json' }; var cr = res.headers.get('content-range'); if (cr) hh['Content-Range'] = cr;
+          return new Response(JSON.stringify(j), { status: res.status, headers: hh });
+        }).catch(function () { return res; });
+      }
+      if (res && res.status >= 400) console.warn('[test copy] HTTP ' + res.status + ' from ' + method + ' ' + url.split('?')[0] + ' ?' + (url.split('?')[1] || '').slice(0, 160));
+      return res;
     });
-    html.push('<div class="row"><span class="lab"></span><button class="small" data-addcast="' + esc(p.project_number) + '">+ Add a casting</button></div></div></details>');
+    blocked++;
+    var badge = document.getElementById('ro-test-count');
+    if (badge) badge.textContent = blocked + ' save' + (blocked === 1 ? '' : 's') + ' blocked';
+    console.info('[read-only test copy] blocked', method, url.split('?')[0]);
+    var prefer = '';
+    try { var h = new Headers((init && init.headers) || (input && input.headers) || {}); prefer = h.get('Prefer') || ''; } catch (e) {}
+    var wantsRows = /return=representation/i.test(prefer);
+    return Promise.resolve(new Response(wantsRows ? '[]' : null, {
+      status: wantsRows ? 200 : 204, headers: { 'Content-Type': 'application/json' } }));
+  };
+  document.addEventListener('DOMContentLoaded', function () {
+    var bar = document.createElement('div');
+    bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#b91c1c;color:#fff;' +
+      'font:700 13px/1.4 Segoe UI,Arial,sans-serif;padding:6px 14px;display:flex;gap:14px;justify-content:center;letter-spacing:.3px';
+    bar.innerHTML = '<span>DEMO COPY of the portal — nothing here saves anywhere. Sync Optimizer Names works on a pretend Optimizer kept in this browser; the real sheet and the real portal are only read.</span>' +
+      '<span id="ro-test-count" style="font-weight:400;opacity:.9">0 saves blocked</span>';
+    document.body.appendChild(bar);
   });
-  $('jobs').innerHTML = html.join('') || '<div class="tools">No job of this Optimizer is in the portal.</div>';
-}
-function drawLog(title) {
-  const out = ['<div class="run">' + esc(title) + '</div>'];
-  LOGLINES.forEach((l) => {
-    const m = l.match(/^  row (\d+) (name|description): "([\s\S]*)"  ->  "([\s\S]*)"$/);
-    if (m) out.push('<div class="ch">row ' + m[1] + ' ' + m[2] + ': <span class="from">' + esc(m[3]) + '</span> &rarr; <b>' + esc(m[4]) + '</b></div>');
-    else out.push('<div class="' + (l.indexOf('  ') === 0 ? 'ch' : '') + '">' + esc(l) + '</div>');
-  });
-  $('log').innerHTML = out.join(''); $('log').scrollTop = 0;
-}
-
-// ---- the buttons ----
-function runScript(dry) {
-  window.CFG.TEST_COPIES = ['demo'];
-  LOGLINES = []; if (!dry) CHANGED = new Set(); WRITES = 0;
-  const s = dry ? window.previewOnly() : window.syncNow();
-  const when = new Date().toLocaleTimeString();
-  drawLog((dry ? 'PREVIEW at ' + when + ' - nothing was changed. A run would change: ' : 'Run at ' + when + ': ') + s.names + ' names, ' + s.notes + ' notes only');
-  if (!dry) drawSheet();
-  $('status').textContent = dry ? 'Preview only: nothing changed.' : (s.names + s.notes ? 'Synced: ' + s.names + ' names, ' + s.notes + ' notes.' : 'Synced: everything already matches the portal.');
-  return s;
-}
-$('preview').onclick = () => runScript(true);
-$('sync').onclick = () => runScript(false);
-let timer = null, left = 0;
-$('auto').onchange = () => {
-  clearInterval(timer); $('countdown').textContent = '';
-  if (!$('auto').checked) return;
-  left = 10;
-  timer = setInterval(() => { left--; if (left <= 0) { if (!document.activeElement || document.activeElement.tagName !== 'INPUT') runScript(false); left = 10; } $('countdown').textContent = '(next check in ' + left + ' s; the real one runs every 5 minutes)'; }, 1000);
-};
-$('shownotes').onchange = () => document.body.classList.toggle('shownotes', $('shownotes').checked);
-$('find').oninput = drawSheet;
-$('rows').addEventListener('change', (e) => {
-  const t = e.target; if (!t.dataset || t.dataset.r === undefined) return;
-  GRID.rows[+t.dataset.r][t.dataset.k] = t.value; if (t.dataset.k === 'c') GRID.rows[+t.dataset.r].f = '';
-  CHANGED.delete(+t.dataset.r + 1); drawSheet();
-});
-$('addrow').onclick = () => {
-  GRID.rows.push({ a: '', b: '', c: '', f: '', n: '' }, { a: '', b: '', c: '', f: '', n: '' });
-  ADDED.add(GRID.rows.length - 2); $('find').value = ''; drawSheet();
-  const first = $('rows').querySelector('input[data-r="' + (GRID.rows.length - 2) + '"][data-k="a"]'); if (first) first.focus();
-};
-$('jobs').addEventListener('change', (e) => {
-  const t = e.target; if (!t.dataset || !t.dataset.t) return;
-  PORTAL[t.dataset.t][+t.dataset.i][t.dataset.k] = t.value; drawPortal(); drawSheet();
-});
-$('jobs').addEventListener('click', (e) => {
-  const job = e.target.dataset && e.target.dataset.addcast; if (!job) return;
-  const phases = PORTAL.phases.filter((ph) => String(ph.project_number) === job);
-  PORTAL.castings.push({ project_number: job, casting_number: '', phase_id: phases.length ? phases[0].id : null, description: '' });
-  drawPortal(); const all = $('jobs').querySelectorAll('.job-card[data-job="' + CSS.escape(job) + '"] input.cn'); if (all.length) all[all.length - 1].focus();
-});
-$('addjob').onclick = () => {
-  const num = (prompt('Job number of the pretend job (for example 0999):') || '').trim(); if (!num) return;
-  if (PORTAL.projects.some((p) => String(p.project_number) === num)) { alert('The pretend portal already has job ' + num + '.'); return; }
-  PORTAL.projects.push({ project_number: num, project_name: 'New job ' + num, phases_enabled: false });
-  drawPortal([num]); drawSheet();
-};
-$('reset').onclick = () => start($('month').value);
-$('month').onchange = () => start($('month').value);
-
-async function start(monthId) {
-  try {
-    clearInterval(timer); $('auto').checked = false; $('countdown').textContent = '';
-    $('status').textContent = 'Reading the real sheet and portal (read only)…';
-    const month = MONTHS.find((m) => m.id === monthId) || MONTHS[0];
-    GRID = await loadGrid(month); PORTAL = await loadPortal(GRID);
-    CHANGED = new Set(); ADDED = new Set(); LOGLINES = [];
-    $('log').textContent = 'Nothing yet. Press Preview or Sync now.';
-    drawPortal([]); drawSheet();
-    $('status').textContent = 'Loaded as it is right now. Nothing has been changed yet.';
-  } catch (e) { fail(e); }
-}
-(async () => {
-  try {
-    document.body.classList.add('shownotes');
-    const cfg = await import('../src/config/api-config.js');
-    KEYS = { sheets: cfg.GOOGLE_SHEETS.API_KEY, url: cfg.SUPABASE.URL, anon: cfg.SUPABASE.ANON_KEY };
-    const code = await (await fetch('sync-script.txt', { cache: 'no-store' })).text();
-    (0, eval)(code);                                   // the real script, unchanged
-    if (typeof window.planGrid_ !== 'function') throw new Error('the script did not load');
-    MONTHS = await loadMonths();
-    const now = new Date().toLocaleString('en-US', { month: 'long' });
-    const pick = MONTHS.find((m) => m.tab.toLowerCase().includes(now.toLowerCase())) || MONTHS[0];
-    $('month').innerHTML = MONTHS.map((m) => '<option value="' + esc(m.id) + '"' + (m === pick ? ' selected' : '') + '>' + esc(m.tab.replace(/ Live List$/i, '')) + '</option>').join('');
-    await start(pick.id);
-  } catch (e) { fail(e); }
 })();
 </script>
+
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Weekly task schedule viewer with department filtering and real-time collaboration">
+    <meta name="theme-color" content="#667eea">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📋</text></svg>">
+    <link rel="manifest" href="./manifest.json">
+    <title>Weekly Schedule Task Viewer</title>
+
+    <!-- Modular CSS Files -->
+    <link rel="stylesheet" href="src/styles/variables.css?v=20261122-2">
+    <link rel="stylesheet" href="src/styles/base.css">
+    <link rel="stylesheet" href="src/styles/layout.css?v=20261122-3">
+
+    <!-- Component CSS Files (modularized from components.css) -->
+    <link rel="stylesheet" href="src/styles/task-card.css?v=20261122-2">
+    <link rel="stylesheet" href="src/styles/buttons.css">
+    <link rel="stylesheet" href="src/styles/modals.css?v=20261122-2">
+    <link rel="stylesheet" href="src/styles/actual-hours-modal.css">
+    <link rel="stylesheet" href="src/styles/labor-popover.css">
+    <link rel="stylesheet" href="src/styles/schedule-grid.css">
+    <link rel="stylesheet" href="src/styles/department-filter.css?v=20261122-1">
+    <link rel="stylesheet" href="src/styles/context-menu.css">
+    <link rel="stylesheet" href="src/styles/notifications.css">
+    <link rel="stylesheet" href="src/styles/misc-components.css?v=20261110-6">
+
+    <link rel="stylesheet" href="src/styles/week-batch.css?v=20261210-2">
+    <link rel="stylesheet" href="src/styles/responsive.css">
+    <link rel="stylesheet" href="src/styles/print.css?v=20261106-1">
+
+    <!-- Modular Print System Scripts -->
+    <!-- Load print-utils first as it exports window.PrintUtils used by other modules -->
+    <script type="module" src="src/features/print/print-utils.js?v=20261122-2"></script>
+    <script type="module" src="src/features/print/print-layout.js"></script>
+    <script type="module" src="src/features/print/print-renderer.js"></script>
+    <script type="module" src="src/features/print/print-debug.js"></script>
+</head>
+<body>
+    <!-- Error Notification (Phase 8) -->
+    <div id="error-notification" class="error-notification hidden">
+        <div class="error-content">
+            <span class="error-icon">⚠️</span>
+            <span class="error-message"></span>
+            <button class="error-close" aria-label="Close">&times;</button>
+            <button class="error-retry hidden">Retry</button>
+        </div>
+    </div>
+
+    <!-- Loading Overlay (Phase 8) — visible from first paint so the UI never
+         flashes before init; JS removes it when the app is ready -->
+    <div id="loading-overlay" class="loading-overlay">
+        <div class="loading-content">
+            <div class="loading-spinner"></div>
+            <div class="loading-message">Loading schedule…</div>
+            <div class="loading-progress">
+                <div class="loading-progress-bar"></div>
+            </div>
+        </div>
+    </div>
+    <noscript><style>#loading-overlay { display: none; }</style></noscript>
+    <script nomodule>document.getElementById('loading-overlay').classList.add('hidden');</script>
+
+    <!-- Status Banner (Phase 8) -->
+    <div id="status-banner" class="status-banner hidden">
+        <div class="status-content">
+            <span class="status-message"></span>
+        </div>
+    </div>
+
+    <!-- Offline Indicator (Phase 9) -->
+    <div id="offline-indicator" class="offline-indicator hidden">
+        <span class="offline-icon">⚠️</span>
+        <span>Offline Mode</span>
+        <span class="offline-queue" id="offline-queue-count"></span>
+    </div>
+
+    <!-- Critical Error (Phase 8) -->
+    <div id="app-error" class="app-error hidden">
+        <div class="app-error-content">
+            <h2>⚠️ Application Error</h2>
+            <p id="error-message">Failed to start application. Please refresh the page.</p>
+            <button onclick="location.reload()">Refresh Page</button>
+        </div>
+    </div>
+
+    <div class="container">
+        <div class="controls">
+            <div class="filter-group">
+                <div id="multi-select-dropdown" class="multi-select-dropdown" style="margin-left: auto;">
+                    <button id="multi-select-btn" class="multi-select-btn" aria-haspopup="listbox" aria-expanded="false">
+                        <span id="multi-select-label">All Departments</span>
+                        <svg class="dropdown-arrow" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                            <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 10.94l3.71-3.71a.75.75 0 111.06 1.06l-4.25 4.25a.75.75 0 01-1.06 0L5.23 8.27a.75.75 0 01.02-1.06z" clip-rule="evenodd" />
+                        </svg>
+                    </button>
+                   <div id="multi-select-panel" class="multi-select-panel" role="listbox">
+                        <div class="multi-select-actions">
+                            <button id="select-all-btn">Show All</button>
+                            <button id="select-none-btn">Show None</button>
+                        </div>
+                        <ul id="department-list">
+                            <!-- Department checkboxes will be populated by JavaScript -->
+                        </ul>
+                    </div>
+                </div>
+                <div class="search-group">
+                    <input type="text" id="project-search" placeholder="Search projects..." class="search-input">
+                    <div id="search-results" class="search-results" style="display: none;">
+                        <!-- Search results will be populated by JavaScript -->
+                    </div>
+                </div>
+                <div id="loading" class="loading">
+                    <div>Loading tasks...</div>
+                    <div class="loading-spinner"></div>
+                </div>
+            </div>
+            <div class="navigation-group">
+                <button id="prev-week-btn">&larr; Previous</button>
+                <h2 id="week-display"></h2>
+                <button id="next-week-btn">Next &rarr;</button>
+                <button id="current-week-btn" class="current-week-btn" title="Jump to the current week (Alt+Home)">Current Week</button>
+            </div>
+            <div class="action-group">
+               <select id="lang-select" class="lang-select" aria-label="Language">
+                   <option value="en">English</option>
+                   <option value="es">Español</option>
+               </select>
+               <div id="google_translate_element" class="translate-widget-hidden"></div>
+               <button id="refresh-btn">Refresh Data</button>
+               <span id="data-freshness" class="data-freshness" aria-live="polite">Updating…</span>
+               <span id="schedule-source" class="schedule-source" hidden></span>
+               <a href="scheduler.html" id="scheduler-btn" class="scheduler-link" title="Open the Plant Scheduler">Plant Scheduler</a>
+               <button type="button" id="week-batch-btn" title="Print every batch ticket for the castings that cast in the week on screen, with the materials rolled up per cast day and for the week">Batch tickets (week)</button>
+               <button type="button" id="week-batch-need" hidden title="The batching changed after these tickets were printed for the shop. Click to print the new tickets."></button>
+                <a href="project-portal.html" id="project-portal-btn" class="icon-btn" aria-label="Project Portal" title="Project Portal" style="display: inline-flex; align-items: center; justify-content: center; text-decoration: none;">
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+                    </svg>
+                </a>
+                <button id="revenue-btn" class="icon-btn" aria-label="Revenue Summary" title="Revenue Summary">
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <line x1="12" y1="1" x2="12" y2="23"/>
+                        <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
+                    </svg>
+                </button>
+                <button id="print-btn" class="icon-btn" aria-label="Print Schedule">
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="6,9 6,2 18,2 18,9"/>
+                        <path d="m6,18H4a2,2 0 0,1 -2,-2v-5a2,2 0 0,1 2,-2h16a2,2 0 0,1 2,2v5a2,2 0 0,1 -2,2h-2"/>
+                        <rect x="6" y="14" width="12" height="8"/>
+                    </svg>
+                </button>
+                <button id="fullscreen-btn" class="icon-btn" aria-label="Toggle Fullscreen">
+                    <svg id="fullscreen-icon-expand" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+                    </svg>
+                    <svg id="fullscreen-icon-compress" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display: none;">
+                        <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 0 2-2h3M3 16h3a2 2 0 0 0 2-2v-3"/>
+                    </svg>
+                </button>
+                <button id="main-editing-btn" class="icon-btn editing-btn" aria-label="Unlock Editing">
+                    <svg id="unlock-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                        <circle cx="12" cy="16" r="1"/>
+                        <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                    </svg>
+                    <svg id="lock-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display: none;">
+                        <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                        <circle cx="12" cy="16" r="1"/>
+                        <path d="M7 11V7a5 5 0 0 1 9.9-1"/>
+                    </svg>
+                </button>
+            </div>
+        </div>
+
+        <div id="error" class="error" style="display: none;"></div>
+
+        <div class="schedule-wrapper" id="schedule-wrapper">
+            <div class="schedule-container" id="schedule-container">
+                <!-- Schedule weeks will be populated by JavaScript -->
+            </div>
+        </div>
+
+        <!-- Context Menu -->
+        <div class="context-menu" id="context-menu" role="menu">
+            <div class="context-menu-item build-plan" data-action="build-plan" role="menuitem">
+                <div class="menu-text">
+                    <span class="menu-icon">📋</span><small>View detailed project schedule</small>
+                </div>
+            </div>
+            <div class="context-menu-item input-actual-hours" data-action="input-actual-hours" role="menuitem">
+                <div class="menu-text">
+                    <span class="menu-icon">⏱️</span><small>Input actual hours</small>
+                </div>
+            </div>
+        </div>
+
+        <!-- Project View Modal -->
+        <div class="project-modal" id="project-modal">
+            <div class="project-content">
+                <div class="project-header">
+                    <div class="project-title-group">
+                        <h2 class="project-title" id="project-title">Build Plan</h2>
+                        <div class="casting-nav" id="casting-nav" style="display: none;">
+                            <button class="casting-nav-btn" id="casting-prev-btn" title="Previous casting">&lsaquo;</button>
+                            <span class="casting-nav-label" id="casting-nav-label"></span>
+                            <button class="casting-nav-btn" id="casting-next-btn" title="Next casting">&rsaquo;</button>
+                        </div>
+                    </div>
+                    <div class="header-actions">
+                        <button id="unlock-editing-btn">🔒 Unlock Editing</button>
+                        <button id="edit-plan-btn" style="display: none;">✏️ Edit Plan</button>
+                        <button id="lock-editing-btn" class="small-lock-btn" style="display: none;" title="Lock Editing">🔒</button>
+                        <button id="save-changes-btn" style="display: none;">💾 Save Changes</button>
+                        <button id="cancel-changes-btn" style="display: none;">❌ Cancel Changes</button>
+                        <button class="project-close" id="project-close">&times;</button>
+                    </div>
+                </div>
+
+                <!-- Success Notification -->
+                <div id="project-success-notification" class="project-success-notification">
+                    ✅ Changes saved successfully!
+                </div>
+                <div class="project-body">
+                    <div class="project-schedule-grid" id="project-schedule-grid">
+                        <!-- Project schedule will be populated by JavaScript -->
+                    </div>
+                </div>
+
+                <!-- Loading Overlay -->
+                <div id="project-loading-overlay" class="project-loading-overlay" style="display: none;">
+                    <div class="loading-spinner"></div>
+                    <p>Saving changes...</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Password Modal -->
+        <div class="password-modal" id="password-modal">
+            <div class="password-content">
+                <div class="password-header">
+                    <h3>Unlock Editing</h3>
+                    <button id="password-close">&times;</button>
+                </div>
+                <div class="password-body">
+                    <label for="password-input">Enter password:</label>
+                    <input type="password" id="password-input" placeholder="Enter password">
+                    <div class="password-actions">
+                        <button id="password-submit">Unlock</button>
+                        <button id="password-cancel">Cancel</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Print Modal -->
+        <div class="print-modal" id="print-modal">
+            <div class="print-content">
+                <div class="print-header">
+                    <h2 class="print-title">Print Schedule</h2>
+                    <button class="print-close" id="print-close">&times;</button>
+                </div>
+
+                <div class="print-body">
+                    <div class="print-options">
+                        <div class="print-type-section">
+                            <label class="print-option-label">Print Type:</label>
+                            <div class="radio-group">
+                                <label class="radio-label">
+                                    <input type="radio" name="print-type" value="week" checked>
+                                    <span class="radio-text">Print Week</span>
+                                </label>
+                                <label class="radio-label">
+                                    <input type="radio" name="print-type" value="day">
+                                    <span class="radio-text">Print Day</span>
+                                </label>
+                                <label class="radio-label">
+                                    <input type="radio" name="print-type" value="frozen-daily">
+                                    <span class="radio-text">Frozen Daily</span>
+                                </label>
+                                <label class="radio-label">
+                                    <input type="radio" name="print-type" value="phase-start">
+                                    <span class="radio-text">Phase Start Report</span>
+                                </label>
+                                <label class="radio-label">
+                                    <input type="radio" name="print-type" value="board-11x17">
+                                    <span class="radio-text">Board Schedule (11×17)</span>
+                                </label>
+                                <label class="radio-label">
+                                    <input type="radio" name="print-type" value="buy-in">
+                                    <span class="radio-text">Buy-In Sheets</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="week-select-section" id="week-select-section">
+                            <label for="print-week-select" class="print-option-label">Select Week:</label>
+                            <select id="print-week-select" class="week-select">
+                                <!-- Options populated by JS -->
+                            </select>
+                        </div>
+
+                        <div class="date-select-section" id="day-select-section" style="display: none;">
+                            <label for="print-date-select" class="print-option-label">Select Date:</label>
+                            <input type="date" id="print-date-select" class="date-select">
+                        </div>
+
+                        <div class="date-select-section" id="frozen-daily-select-section" style="display: none;">
+                            <label for="frozen-daily-date-select" class="print-option-label">Select Date:</label>
+                            <input type="date" id="frozen-daily-date-select" class="date-select">
+                        </div>
+
+                        <div class="departments-section" id="departments-section">
+                            <label class="print-option-label">Select Departments:</label>
+                            <div class="departments-actions">
+                                <button id="check-all-depts" class="dept-action-btn">Check All</button>
+                                <button id="uncheck-all-depts" class="dept-action-btn">Uncheck All</button>
+                            </div>
+                            <div class="departments-grid">
+                                <!-- Checkboxes populated by JS -->
+                            </div>
+                        </div>
+
+                        <div class="orientation-section" id="orientation-section" style="display: none;">
+                            <label class="print-option-label">Page Orientation:</label>
+                            <div class="radio-group">
+                                <label class="radio-label">
+                                    <input type="radio" name="print-orientation" value="portrait">
+                                    <span class="radio-text">Portrait</span>
+                                </label>
+                                <label class="radio-label">
+                                    <input type="radio" name="print-orientation" value="landscape" checked>
+                                    <span class="radio-text">Landscape</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="board-saturday-section" id="board-saturday-section" style="display: none;">
+                            <label class="radio-label">
+                                <input type="checkbox" id="print-board-saturday" checked>
+                                <span class="radio-text">Include Saturday (separate page; Mon Cast → Sat Layout)</span>
+                            </label>
+                            <div id="board-unresolved-preview" class="board-unresolved-preview"></div>
+                        </div>
+                    </div>
+
+                    <div class="print-actions">
+                        <button type="button" id="print-execute-btn" class="print-execute-btn">Print Selected</button>
+                        <button type="button" id="print-cancel-btn" class="print-cancel-btn">Cancel</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+
+        <!-- Add Card Modal -->
+        <div class="add-card-modal" id="add-card-modal">
+            <div class="add-card-content">
+                <div class="add-card-header">
+                    <h3>Add New Task</h3>
+                    <button class="add-card-close" id="add-card-close">&times;</button>
+                </div>
+                <div class="add-card-body">
+                    <form id="add-card-form">
+                        <div class="form-group">
+                            <label for="task-project">Project Name *</label>
+                            <input type="text" id="task-project" name="project" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="task-description">Description</label>
+                            <textarea id="task-description" name="description" rows="3"></textarea>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label for="task-department">Department *</label>
+                                <select id="task-department" name="department" required>
+                                    <option value="">Select Department</option>
+                                    <option value="Special Events">Special Events</option>
+                                    <option value="CNC">CNC</option>
+                                    <option value="Parts">Parts</option>
+                                    <option value="Mill">Mill</option>
+                                    <option value="Form Out">Form Out</option>
+                                    <option value="Cast">Cast</option>
+                                    <option value="Batch">Batch</option>
+                                    <option value="Demold">Demold</option>
+                                    <option value="Finish">Finish</option>
+                                    <option value="Seal">Seal</option>
+                                    <option value="Final Insp.">Final Insp.</option>
+                                    <option value="Special">Special</option>
+                                    <option value="Crating">Crating</option>
+                                    <option value="Load">Load</option>
+                                    <option value="Ship">Ship</option>
+                                    <option value="Samples">Samples</option>
+                                    <option value="Facilities">Facilities</option>
+                                    <optgroup label="Cranbury">
+                                        <option value="Crating (Cranbury)">Crating (Cranbury)</option>
+                                        <option value="Load (Cranbury)">Load (Cranbury)</option>
+                                        <option value="Seal (Cranbury)">Seal (Cranbury)</option>
+                                        <option value="Special (Cranbury)">Special (Cranbury)</option>
+                                        <option value="Ship (Cranbury)">Ship (Cranbury)</option>
+                                    </optgroup>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="task-casting-side">Casting Side (optional)</label>
+                                <select id="task-casting-side" name="castingSide">
+                                    <option value="">No side</option>
+                                    <option value="A">Side A</option>
+                                    <option value="B">Side B</option>
+                                    <option value="AB">Both — A and B</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="task-date">Date *</label>
+                                <input type="date" id="task-date" name="date" required>
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label for="task-hours">Hours</label>
+                                <input type="number" id="task-hours" name="hours" step="0.5" min="0">
+                            </div>
+                            <div class="form-group">
+                                <label for="task-day-number">Day Number</label>
+                                <input type="number" id="task-day-number" name="dayNumber" min="1">
+                            </div>
+                            <div class="form-group">
+                                <label for="task-total-days">Total Days</label>
+                                <input type="number" id="task-total-days" name="totalDays" min="1">
+                            </div>
+                        </div>
+                        <div class="form-actions">
+                            <button type="button" id="add-card-cancel" class="btn-secondary">Cancel</button>
+                            <button type="submit" id="add-card-submit" class="btn-primary">Add Task</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <!-- Actual Hours Input Modal -->
+        <div class="actual-hours-modal" id="actual-hours-modal">
+            <div class="actual-hours-content">
+                <div class="actual-hours-header">
+                    <h3>Input Actual Hours</h3>
+                    <p class="task-name" id="actual-hours-task-name"></p>
+                </div>
+                <div class="actual-hours-body">
+                    <div class="hours-display">
+                        <div class="hours-display-value" id="hours-display-value">0</div>
+                        <div class="hours-display-label">Hours</div>
+                    </div>
+                    <div class="hours-keypad">
+                        <button class="keypad-btn" data-digit="1">1</button>
+                        <button class="keypad-btn" data-digit="2">2</button>
+                        <button class="keypad-btn" data-digit="3">3</button>
+                        <button class="keypad-btn" data-digit="4">4</button>
+                        <button class="keypad-btn" data-digit="5">5</button>
+                        <button class="keypad-btn" data-digit="6">6</button>
+                        <button class="keypad-btn" data-digit="7">7</button>
+                        <button class="keypad-btn" data-digit="8">8</button>
+                        <button class="keypad-btn" data-digit="9">9</button>
+                        <button class="keypad-btn action-btn clear" id="hours-clear-btn">C</button>
+                        <button class="keypad-btn zero" data-digit="0">0</button>
+                        <button class="keypad-btn action-btn backspace" id="hours-backspace-btn">←</button>
+                    </div>
+                    <div class="hours-actions">
+                        <button class="hours-cancel-btn" id="hours-cancel-btn">Cancel</button>
+                        <button class="hours-confirm-btn" id="hours-confirm-btn">Confirm</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Print Preview Content -->
+        <div class="print-preview-content" id="print-preview-content">
+            <!-- Print content will be dynamically generated here -->
+        </div>
+
+        <!-- Floating Add Task Button -->
+        <button class="fab-btn" id="fab-add-task" title="Add New Task" aria-label="Add New Task">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="12" y1="5" x2="12" y2="19"></line>
+                <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+        </button>
+    </div>
+
+    <!-- Main Application Entry Point (ES6 Module) -->
+    <script type="module" src="src/main.js?v=2026122101"></script>
+    <script type="module" src="src/features/scheduler-crew-preview.js?v=20261122-1"></script>
+
+    <!-- Google Translate Widget -->
+    <script type="text/javascript">
+      function googleTranslateElementInit() {
+        new google.translate.TranslateElement({
+          pageLanguage: 'en',
+          includedLanguages: 'es',
+          layout: google.translate.TranslateElement.InlineLayout.SIMPLE,
+          autoDisplay: false
+        }, 'google_translate_element');
+      }
+    </script>
+    <script type="text/javascript">
+      (function() {
+        // The Google Translate widget (about a second of script on every open) loads only when a language other
+        // than English is wanted: picked now, or remembered in the cookie from before. 2026-10-23
+        let translateLoading = false;
+        function loadTranslate() {
+          if (translateLoading || document.querySelector('.goog-te-combo')) return;
+          translateLoading = true;
+          const s = document.createElement('script');
+          s.src = '//translate.google.com/translate_a/element.js?cb=googleTranslateElementInit';
+          document.body.appendChild(s);
+        }
+        function setLang(lang) {
+          // Google Translate uses a cookie to remember language; also trigger via the hidden select
+          document.cookie = 'googtrans=/en/' + lang + ';path=/';
+          document.cookie = 'googtrans=/en/' + lang + ';path=/;domain=' + location.hostname;
+          const select = document.querySelector('.goog-te-combo');
+          if (select) {
+            select.value = lang === 'en' ? '' : lang;
+            select.dispatchEvent(new Event('change'));
+          } else if (lang !== 'en') {
+            loadTranslate();   // the widget reads the cookie when it initialises and translates straight away
+          }
+        }
+        // Restore on load from cookie
+        function getCurrentLang() {
+          const m = document.cookie.match(/googtrans=\/en\/(\w[\w-]*)/);
+          return m ? m[1] : 'en';
+        }
+        document.addEventListener('DOMContentLoaded', () => {
+          const customSelect = document.getElementById('lang-select');
+          if (!customSelect) return;
+          const lang = getCurrentLang();
+          customSelect.value = lang;
+          if (lang !== 'en') loadTranslate();
+          customSelect.addEventListener('change', (e) => setLang(e.target.value));
+        });
+      })();
+    </script>
+    <script type="module" src="src/utils/auto-update.js?v=20261023-1"></script>
 </body>
 </html>

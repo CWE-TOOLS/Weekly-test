@@ -1,6 +1,6 @@
 # Weekly-test / optsync
 
-DEMO of the Optimizer name sync (portal names -> Google Sheet Optimizers).
-The page reads the real Optimizer sheet and the real portal once (GET only) and then runs the script
-(`sync-script.txt`) on pretend copies held in the browser tab. Nothing is written anywhere.
+DEMO copy of the portal for "Sync Optimizer Names", built from branch `optimizer-sync` at `e2b2a6e`.
+Nothing saves: every write is answered with a pretend OK (only the shared Google Sheets cache passes).
+The Optimizer is a pretend copy kept in the browser (localStorage `optSyncDemo`); `optimizer-demo.html` shows it.
 This folder is kept when the root of the test site is rebuilt.

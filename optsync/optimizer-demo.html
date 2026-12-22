@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Pretend Optimizer - DEMO</title>
+<script>window.__OPT_SYNC_DEMO = true;</script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.35 Arial, "Segoe UI", sans-serif; color: #111; background: #f8f9fa; }
+  .band { background: #7c2d12; color: #fff; padding: 7px 14px; font-weight: 700; }
+  .band small { display: block; font-weight: 400; opacity: .92; }
+  .bar { position: sticky; top: 0; z-index: 3; background: #fff; border-bottom: 1px solid #dadce0; padding: 8px 14px; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+  .bar h1 { font-size: 16px; margin: 0 8px 0 0; color: #188038; }
+  .bar input[type=text] { font: inherit; padding: 5px 8px; border: 1px solid #dadce0; border-radius: 4px; width: 200px; }
+  .bar button { font: inherit; padding: 5px 11px; border: 1px solid #dadce0; border-radius: 4px; background: #fff; cursor: pointer; }
+  .bar button:hover { background: #f1f3f4; }
+  .bar label { display: inline-flex; gap: 6px; align-items: center; }
+  #status { color: #5f6368; }
+  .wrap { padding: 0 0 46px; overflow: auto; }
+  table { border-collapse: collapse; background: #fff; min-width: 100%; }
+  th, td { border: 1px solid #d0d0d0; padding: 3px 6px; height: 22px; white-space: nowrap; }
+  thead th { position: sticky; top: 0; background: #f1f3f4; color: #5f6368; font-weight: 400; text-align: center; font-size: 11px; }
+  td.rn { background: #f1f3f4; color: #5f6368; text-align: center; font-size: 11px; width: 38px; }
+  td.a { width: 80px; font-weight: 700; } td.b { width: 70px; font-weight: 700; text-align: center; }
+  td.c { min-width: 430px; }
+  td.rest { color: #b0b0b0; font-style: italic; font-size: 11px; background: #fafafa; }
+  tr.head td.c { background: #3c4043; color: #fff; font-weight: 700; }
+  tr.name td.c { background: #ea9999; font-weight: 700; font-size: 14px; }
+  tr.desc td.c { background: #f4c7c3; }
+  tr.name td.a, tr.name td.b { background: #fff; }
+  body.marks tr.name td.c.changed { background: #b7e1cd; outline: 2px solid #188038; outline-offset: -2px; }
+  body.marks td.c.changed .was { display: block; font-weight: 400; font-size: 11px; color: #5f6368; text-decoration: line-through; }
+  td.c .was { display: none; }
+  @keyframes flash { 0% { box-shadow: inset 0 0 0 100px #fff475; } 100% { box-shadow: inset 0 0 0 100px transparent; } }
+  td.c.fresh { animation: flash 2.2s ease-out; }
+  .tabs { position: fixed; left: 0; right: 0; bottom: 0; background: #f1f3f4; border-top: 1px solid #dadce0; padding: 0 10px; display: flex; gap: 2px; z-index: 4; }
+  .tabs button { font: inherit; border: 0; border-top: 3px solid transparent; background: transparent; padding: 9px 14px; cursor: pointer; color: #5f6368; }
+  .tabs button.on { background: #fff; color: #188038; font-weight: 700; border-top-color: #188038; }
+  .tabs button .n { background: #188038; color: #fff; border-radius: 999px; padding: 0 7px; font-size: 11px; margin-left: 6px; font-weight: 700; }
+  body:not(.marks) .tabs button .n { display: none; }
+  #err { background: #fce8e6; color: #a50e0e; padding: 8px 14px; display: none; }
+</style>
+</head>
+<body class="marks">
+<div class="band">PRETEND OPTIMIZER &mdash; demo only
+  <small>A copy of the real Optimizer's names, read once and kept in this browser. Names synced from the demo portal show up here. The real Google Sheet is never written to.</small>
+</div>
+<div id="err"></div>
+<div class="bar">
+  <h1 id="title">Optimizer</h1>
+  <label>Find <input type="text" id="find" placeholder="job number, cast or name"></label>
+  <label title="Green cells and the old name are shown only in this demo. Switch it off to see the sheet exactly as it will look."><input type="checkbox" id="marks" checked> Show what changed (demo only)</label>
+  <button id="reset" title="Forget every name the demo has synced and show the real names again">Start over</button>
+  <span id="status">Reading the real Optimizer (read only)&hellip;</span>
+</div>
+<div class="wrap"><table><thead><tr><th></th><th>A</th><th>B</th><th>C</th><th>D &hellip;</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="tabs" id="tabs"></div>
+
+<script type="module">
+import { loadOptimizers, demoChanges, demoReset } from './src/pages/project-portal/optimizer-sync.js?v=20261222-3';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+let files = [], current = 0, applied = {}, fresh = new Set();
+
+function applyChanges(first) {
+  const now = demoChanges();
+  // put back what an earlier pass changed, then lay today's changes over it
+  for (const key of Object.keys(applied)) { const [f, r] = split(key); if (f && f.rows[r - 1]) f.rows[r - 1][2] = applied[key].from; }
+  const next = {};
+  for (const key of Object.keys(now)) {
+    const [f, r] = split(key); if (!f || !f.rows[r - 1]) continue;
+    next[key] = { from: now[key].from, to: now[key].to };
+    if (!first && (!(key in applied) || applied[key].to !== now[key].to)) fresh.add(key);
+    f.rows[r - 1][2] = now[key].to;
+  }
+  applied = next;
+}
+function split(key) { const cut = key.lastIndexOf('|'); return [files.find((f) => f.id === key.slice(0, cut)), Number(key.slice(cut + 1))]; }
+
+function draw() {
+  const f = files[current]; if (!f) return;
+  const changes = demoChanges(); const find = $('find').value.trim().toLowerCase();
+  const html = [];
+  for (let i = 3; i < f.rows.length; i++) {
+    const [a, b, c] = f.rows[i]; const isCast = a.trim() && b.trim();
+    const prev = f.rows[i - 1] || ['', '', '']; const isDesc = !isCast && prev[0].trim() && prev[1].trim();
+    if (!isCast && !isDesc && !c.trim() && !a.trim()) continue;                       // empty filler rows
+    if (find) { const own = isDesc ? prev.concat([c]) : [a, b, c, (f.rows[i + 1] || [])[2] || '']; if (!own.join(' ').toLowerCase().includes(find)) continue; }
+    const key = f.id + '|' + (i + 1); const ch = changes[key];
+    html.push('<tr class="' + (isCast ? 'name' : isDesc ? 'desc' : 'head') + '"><td class="rn">' + (i + 1) + '</td><td class="a">' + esc(a) + '</td><td class="b">' + esc(b) + '</td>' +
+      '<td class="c' + (ch ? ' changed' : '') + (fresh.has(key) ? ' fresh' : '') + '" data-key="' + esc(key) + '">' + esc(c) + (ch ? '<span class="was">' + esc(ch.from) + '</span>' : '') + '</td>' +
+      '<td class="rest">' + (isCast ? 'tasks and hours (not shown in the demo)' : '') + '</td></tr>');
+  }
+  $('rows').innerHTML = html.join('') || '<tr><td colspan="5">Nothing matches.</td></tr>';
+  $('title').textContent = f.label + ' Optimizer';
+  $('tabs').innerHTML = files.map((x, i) => { const n = Object.keys(changes).filter((k) => k.startsWith(x.id + '|')).length; return '<button data-i="' + i + '" class="' + (i === current ? 'on' : '') + '">' + esc(x.label) + (n ? '<span class="n">' + n + '</span>' : '') + '</button>'; }).join('');
+  const total = Object.keys(changes).length;
+  $('status').textContent = total ? total + ' name' + (total === 1 ? '' : 's') + ' changed by the sync so far.' : 'As the real sheet is right now. Nothing synced yet.';
+  const first = $('rows').querySelector('td.fresh'); if (first) first.scrollIntoView({ block: 'center' });
+  fresh = new Set();
+}
+function refresh() {
+  applyChanges(false);
+  // jump to a month that just changed when the one on screen did not
+  const f = files[current];
+  if (fresh.size && f && ![...fresh].some((k) => k.startsWith(f.id + '|'))) { const i = files.findIndex((x) => [...fresh].some((k) => k.startsWith(x.id + '|'))); if (i >= 0) current = i; }
+  draw();
+}
+$('tabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-i]'); if (b) { current = Number(b.dataset.i); draw(); window.scrollTo(0, 0); } });
+$('find').addEventListener('input', draw);
+$('marks').addEventListener('change', () => document.body.classList.toggle('marks', $('marks').checked));
+$('reset').addEventListener('click', () => { demoReset(); refresh(); });
+window.addEventListener('storage', (e) => { if (!e.key || e.key === 'optSyncDemo') refresh(); });
+window.addEventListener('focus', refresh);
+
+(async () => {
+  try {
+    files = await loadOptimizers();
+    // loadOptimizers already laid the demo changes over the names: remember what was under them
+    const now = demoChanges(); for (const key of Object.keys(now)) { const [f, r] = split(key); if (f && f.rows[r - 1]) applied[key] = { from: now[key].from, to: now[key].to }; }
+    const job = new URLSearchParams(location.search).get('job') || '';
+    if (job) $('find').value = job;
+    const month = new Date().toLocaleString('en-US', { month: 'long' }).toLowerCase();
+    let i = files.findIndex((f) => f.label.toLowerCase().includes(month));
+    if (job) { const withJob = files.findIndex((f) => f.rows.some((r) => r[0].trim() === job)); if (withJob >= 0 && !(i >= 0 && files[i].rows.some((r) => r[0].trim() === job))) i = withJob; }
+    // something was synced already: open on the month it last happened in
+    const last = Object.keys(now).sort((x, y) => now[y].at - now[x].at)[0];
+    if (last) { const [lf] = split(last); const li = files.indexOf(lf); if (li >= 0) i = li; }
+    current = i >= 0 ? i : 0;
+    draw();
+  } catch (err) { const b = $('err'); b.style.display = 'block'; b.textContent = 'Could not read the Optimizer: ' + (err && err.message ? err.message : err); $('status').textContent = ''; }
+})();
+</script>
+</body>
+</html>
