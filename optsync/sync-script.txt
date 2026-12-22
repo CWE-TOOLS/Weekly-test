@@ -6,12 +6,13 @@
  *   if the portal has exactly that job and that cast, the name cell (column C) is rewritten to the portal's name
  *       job with phases:     <phase name> Cast #<cast>          e.g.  7 Fairfield By Type Cast #T5
  *       job without phases:  <project name> Cast #<cast>        e.g.  1009 2nd Avenue Cast #CO5
- *   and the line under it to the portal's casting description (only when the portal has one; see SYNC_DESCRIPTION).
+ *   The line under the name is left as typed (user decision 2026-12-22; see SYNC_DESCRIPTION).
  *   What was typed before is kept as a note on the cell (hover over the cell to read it).
  *
  * What it never does:
  *   - It never touches a row the portal does not know yet. Typed names stay as typed until the row connects.
- *   - It never touches hours, task words, dates, job numbers or cast numbers. Only column C of matched rows.
+ *   - It never touches hours, task words, dates, job numbers, cast numbers or the line under the name.
+ *     Only the name cell (column C) of matched rows.
  *   - It never writes to the portal. It only reads names from it.
  *
  * The buttons (pick the function in the bar on top, then press Run):
@@ -27,10 +28,10 @@ var CFG = {
   TEST_COPIES: [],
 
   // The line under the name (the description):
-  //   'always' = the portal's casting description replaces what is typed (the typed text is kept as a note)
+  //   'never'  = the line is left alone  (this is how it is meant to run)
   //   'blank'  = the portal's description is filled in only where the line is empty
-  //   'never'  = the line is left alone
-  SYNC_DESCRIPTION: 'always',
+  //   'always' = the portal's casting description replaces what is typed (the typed text is kept as a note)
+  SYNC_DESCRIPTION: 'never',
   MINUTES: 5,                    // how often the automatic run happens: 1, 5, 10, 15 or 30
 
   WEEKLY_PRODUCTION_ID: '1ReBnudzH_QAY6e45wwpf_sHd2OF1Akkppm0S7NmZ_ws',   // the sheet the weekly reads

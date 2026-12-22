@@ -80,10 +80,6 @@
   <button id="preview" title="Lists what a run would change. Changes nothing.">Preview</button>
   <button id="sync" class="primary" title="One run of the script, now">Sync now</button>
   <label class="inline" title="The real script runs every 5 minutes. Here it is every 10 seconds so you can watch it."><input type="checkbox" id="auto"> Run by itself <span id="countdown" class="status"></span></label>
-  <label class="inline">Line under the name <select id="descmode">
-    <option value="always">portal description replaces it</option>
-    <option value="blank">fill in only where empty</option>
-    <option value="never">leave it alone</option></select></label>
   <label class="inline"><input type="checkbox" id="shownotes" checked> Show the cell notes</label>
   <button id="reset" title="Throw away everything done here and read the real sheet and portal again">Start over</button>
   <span id="status" class="status">Loading&hellip;</span>
@@ -92,7 +88,7 @@
   <section class="panel try wide">
     <h2>Things to try</h2>
     <ol>
-      <li>Press <b>Sync now</b>. Every row whose job number and cast number are in the portal gets the portal's name. Green cells are what changed. The orange corner is a note with what was typed before.</li>
+      <li>Press <b>Sync now</b>. Every row whose job number and cast number are in the portal gets the portal's name. Green cells are what changed. The orange corner is a note with what was typed before. The line under the name is never touched.</li>
       <li>On the right, open a job and <b>rename a phase</b> (or the project). Press Sync now: the Optimizer follows.</li>
       <li>On the left press <b>+ Add a row</b>, type a job number, a cast number the portal does not have yet, and any name. Sync: the row stays as typed. Now add that casting on the right (<b>+ Add a casting</b>) and sync again: the name follows.</li>
       <li>Change a cast number on the left to small letters (for example <b>t5</b>). Sync: the row is not renamed and a red-corner note says why.</li>
@@ -107,7 +103,7 @@
       <label class="inline">Find <input type="text" id="find" placeholder="job number or name" size="18"></label>
       <span id="counts" class="status"></span>
     </div>
-    <div class="scroll"><table class="grid"><thead><tr><th></th><th>Project #</th><th>Cast</th><th>Name / line under it</th><th>Portal</th></tr></thead><tbody id="rows"></tbody></table></div>
+    <div class="scroll"><table class="grid"><thead><tr><th></th><th>Project #</th><th>Cast</th><th>Name (the line under it stays as typed)</th><th>Portal</th></tr></thead><tbody id="rows"></tbody></table></div>
   </section>
 
   <section class="panel portal">
@@ -297,13 +293,13 @@ function drawLog(title) {
 
 // ---- the buttons ----
 function runScript(dry) {
-  window.CFG.TEST_COPIES = ['demo']; window.CFG.SYNC_DESCRIPTION = $('descmode').value;
+  window.CFG.TEST_COPIES = ['demo'];
   LOGLINES = []; if (!dry) CHANGED = new Set(); WRITES = 0;
   const s = dry ? window.previewOnly() : window.syncNow();
   const when = new Date().toLocaleTimeString();
-  drawLog((dry ? 'PREVIEW at ' + when + ' - nothing was changed. A run would change: ' : 'Run at ' + when + ': ') + s.names + ' names, ' + s.descriptions + ' lines under the name, ' + s.notes + ' notes only');
+  drawLog((dry ? 'PREVIEW at ' + when + ' - nothing was changed. A run would change: ' : 'Run at ' + when + ': ') + s.names + ' names, ' + s.notes + ' notes only');
   if (!dry) drawSheet();
-  $('status').textContent = dry ? 'Preview only: nothing changed.' : (s.names + s.descriptions + s.notes ? 'Synced: ' + s.names + ' names, ' + s.descriptions + ' lines, ' + s.notes + ' notes.' : 'Synced: everything already matches the portal.');
+  $('status').textContent = dry ? 'Preview only: nothing changed.' : (s.names + s.notes ? 'Synced: ' + s.names + ' names, ' + s.notes + ' notes.' : 'Synced: everything already matches the portal.');
   return s;
 }
 $('preview').onclick = () => runScript(true);
