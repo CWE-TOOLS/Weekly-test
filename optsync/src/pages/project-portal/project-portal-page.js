@@ -158,7 +158,7 @@ import { initSubmittalTracker, loadAndRenderSubmittals, flushSubmittalSaves, sub
 import { pieceWeight, logFor, fmtLb, fmtLbTotal, weightTip } from '../../utils/approx-weight.js?v=20261214-1';
 import { initTypeMaster, typeMasterCuFt, loadTypeMaster, renderTypeMaster, refreshTypeMasterStatus, typeMasterActive, typeCellHtml, typeMasterOverCheck, typeMasterPasteCheck, typeMasterMissing, typeMasterEntries, typeMasterFillButtonHtml, typeMasterFill, typeMasterKey, typeMasterNewerPillHtml, loadTypeMasterBases, typeMasterTakeFusion, TM_NEW } from './type-master.js?v=20261216-1';
 import { initInventorySearch, renderInventorySearch } from './inventory-search.js?v=20261116-1';
-import { initOptimizerSync, openOptimizerSync, optimizerSyncAvailable } from './optimizer-sync.js?v=20261222-3';
+import { initOptimizerSync, openOptimizerSync, optimizerSyncAvailable, refreshOptimizerSyncButton } from './optimizer-sync.js?v=20261222-4';
 import '../../utils/number-wheel-guard.js';   // the mouse wheel must not change a focused hour box (user 2026-11-03)
 
 const STATUS_SORT_ORDER = {
@@ -886,6 +886,7 @@ function setActiveTab(tab) {
     // Sync Optimizer Names: Info tab only, and only where the Optimizer is connected (today: the demo copy).
     const optSyncBtn = document.getElementById('pp-opt-sync-btn');
     if (optSyncBtn) optSyncBtn.hidden = (tab !== 'info') || !optimizerSyncAvailable();
+    if (optSyncBtn && !optSyncBtn.hidden) refreshOptimizerSyncButton();   // red breathing border while a cast needs syncing
     // Print FINAL Cover (QC sticker cover; was "Print Shop Folder Cover") — Info tab only.
     const printShopFolderBtn = document.getElementById('pp-print-shop-folder-btn');
     if (printShopFolderBtn) printShopFolderBtn.hidden = (tab !== 'info');

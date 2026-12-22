@@ -226,13 +226,43 @@ function modal() {
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !el.hidden) close(); });
     return el;
 }
-function close() { const el = document.getElementById('pp-os-modal'); if (el) el.hidden = true; view = null; }
+function close() { const el = document.getElementById('pp-os-modal'); if (el) el.hidden = true; view = null; refreshOptimizerSyncButton(true); }
 const body = () => document.getElementById('pp-os-body');
 const actions = () => document.getElementById('pp-os-actions');
 const demoLink = (job) => DEMO ? '<a class="pp-os-demo-link" href="optimizer-demo.html?job=' + encodeURIComponent(job) + '" target="optimizer-demo">Open the pretend Optimizer</a>' : '';
 const demoNote = (job) => DEMO ? '<div class="pp-os-demo">DEMO: the Optimizer here is a pretend copy in this browser. The real sheet is only read, never written. ' + demoLink(job) + '</div>' : '';
 
-export function initOptimizerSync(opts) { hooks = { ...hooks, ...(opts || {}) }; }
+export function initOptimizerSync(opts) {
+    hooks = { ...hooks, ...(opts || {}) };
+    // demo: "Start over" in the pretend Optimizer tab changes what needs syncing here
+    if (DEMO) window.addEventListener('storage', (e) => { if (!e.key || e.key === DEMO_KEY) refreshOptimizerSyncButton(true); });
+}
+
+/* The button "breathes" with a red border while any cast of the job on screen needs syncing (user 2026-12-22). */
+let needTimer = null, needSeq = 0;
+export function refreshOptimizerSyncButton(now) {
+    const btn = document.getElementById('pp-opt-sync-btn');
+    if (!btn || !optimizerSyncAvailable()) return;
+    clearTimeout(needTimer);
+    needTimer = setTimeout(() => checkNeed(btn, 0), now ? 0 : 1200);
+}
+function markNeed(btn, n) {
+    if (!btn.dataset.osTitle) btn.dataset.osTitle = btn.title;
+    btn.classList.toggle('pp-os-need', n > 0);
+    btn.title = n > 0 ? plural(n, 'cast') + ' of this job ' + (n === 1 ? 'has' : 'have') + ' a different name in the Optimizer. Press to sync.' : btn.dataset.osTitle;
+}
+async function checkNeed(btn, tries) {
+    const seq = ++needSeq;
+    const job = hooks.getJob();
+    if (!job || !trim(job.number)) { markNeed(btn, 0); return; }
+    if (!(job.castings || []).length && tries < 3) { needTimer = setTimeout(() => checkNeed(btn, tries + 1), 2500); return; }
+    try {
+        const files = await loadOptimizers();
+        const cur = hooks.getJob();
+        if (seq !== needSeq || !cur || trim(cur.number) !== trim(job.number)) return;
+        markNeed(btn, optimizerStatus(cur, files).casts.filter((c) => c.state === 'different').length);
+    } catch (e) { /* the sheet could not be read: leave the button as it is */ }
+}
 
 export async function openOptimizerSync() {
     const job = hooks.getJob();
