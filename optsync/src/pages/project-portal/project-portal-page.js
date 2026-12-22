@@ -158,7 +158,7 @@ import { initSubmittalTracker, loadAndRenderSubmittals, flushSubmittalSaves, sub
 import { pieceWeight, logFor, fmtLb, fmtLbTotal, weightTip } from '../../utils/approx-weight.js?v=20261214-1';
 import { initTypeMaster, typeMasterCuFt, loadTypeMaster, renderTypeMaster, refreshTypeMasterStatus, typeMasterActive, typeCellHtml, typeMasterOverCheck, typeMasterPasteCheck, typeMasterMissing, typeMasterEntries, typeMasterFillButtonHtml, typeMasterFill, typeMasterKey, typeMasterNewerPillHtml, loadTypeMasterBases, typeMasterTakeFusion, TM_NEW } from './type-master.js?v=20261216-1';
 import { initInventorySearch, renderInventorySearch } from './inventory-search.js?v=20261116-1';
-import { initOptimizerSync, openOptimizerSync, optimizerSyncAvailable, refreshOptimizerSyncButton } from './optimizer-sync.js?v=20261222-6';
+import { initOptimizerSync, openOptimizerSync, optimizerSyncAvailable, refreshOptimizerSyncButton } from './optimizer-sync.js?v=20261222-7';
 import '../../utils/number-wheel-guard.js';   // the mouse wheel must not change a focused hour box (user 2026-11-03)
 
 const STATUS_SORT_ORDER = {
@@ -1291,6 +1291,7 @@ async function loadAndRenderCastings() {
         logger.error('[project-portal] loadCastings failed:', err);
         currentCastings = [];
     }
+    await loadCastLabels();      // the folder tab label text typed per casting (shown on each card)
     // Components are needed alongside inventory so the Import Remakes button
     // can detect rejected panels from other castings on first paint. Without
     // this load, countImportableRemakes reads an empty map and shows (0) until
@@ -1575,6 +1576,11 @@ function renderCastingCard(c) {
                     <input type="text" class="pp-cast-card-num-input${castDupTitle(c) ? ' pp-cast-num-dup' : ''}" data-field="casting_number" value="${escapeAttr(c.casting_number || '')}"${castDupTitle(c) ? ` title="${escapeAttr(castDupTitle(c))}"` : ''} />
                 </div>
                 <div class="pp-cast-card-desc">
+                    <div class="pp-cast-label-row" title="Folder tab label. When this box holds text, that text is used in place of ${currentPhasesEnabled ? 'the phase name' : 'the project name'} on the folder tab label, on the panel labels and in the Optimizer. Leave it empty to use ${currentPhasesEnabled ? 'the phase name' : 'the project name'}.">
+                        <span class="pp-cast-label-cap">Folder tab label</span>
+                        <input type="text" class="pp-cast-card-desc-input pp-cast-label-input" data-field="tab_label" maxlength="60" value="${escapeAttr(castLabelOf(c))}" placeholder="${escapeAttr('(empty = ' + castLabelDefault(c) + ')')}" />
+                        <span class="pp-phase-long-tag pp-cast-label-long" title="With the cast number this text is wider than the folder tab label, so the printer cuts the end off. Shorten it."${castLabelTooLong(c, castLabelOf(c)) ? '' : ' hidden'}>too long for the label</span>
+                    </div>
                     <input type="text" class="pp-cast-card-desc-input" data-field="description" value="${escapeAttr(c.description || '')}" placeholder="(no description)" />
                 </div>
                 <button class="pp-row-btn pp-row-btn-delete" data-action="delete" type="button" aria-label="Delete casting" title="Delete casting">&times;</button>
@@ -2670,6 +2676,7 @@ async function handleDeleteCasting(id) {
         await deleteCasting(id);
         if (castDaysCfgBy.has(id)) { castDaysCfgBy.delete(id); setSettingRow(LAYOUT_DAYS_PREFIX + id, null).catch(() => { /* an orphan settings row is harmless */ }); }
         if (repairKitRows.has(id)) { repairKitRows.delete(id); setSettingRow(REPAIR_KIT_PREFIX + id, null).catch(() => { /* an orphan settings row is harmless */ }); }
+        if (castLabels.has(id)) { castLabels.delete(id); if (!CAST_LABEL_DEMO) setSettingRow(CAST_LABEL_PREFIX + id, null).catch(() => { /* an orphan settings row is harmless */ }); }
         currentCastings = currentCastings.filter(x => x.id !== id);
         currentCastInvExpanded.delete(id);
         currentCastingInventory.delete(id);
@@ -12926,12 +12933,12 @@ function wireEvents() {
             name: String(document.getElementById('pp-f-project_name')?.value || '').replace(/\s+/g, ' ').trim(),
             phased: !!currentPhasesEnabled,
             phases: (currentPhases || []).map(p => ({ id: p.id, name: p.phase_name })),
-            castings: (currentCastings || []).map(c => ({ id: c.id, number: c.casting_number, phaseId: c.phase_id || null })),
+            castings: (currentCastings || []).map(c => ({ id: c.id, number: c.casting_number, phaseId: c.phase_id || null, label: castLabelOf(c) })),
         } : null,
     });
     document.getElementById('pp-opt-sync-btn')?.addEventListener('click', (e) => {
         e.preventDefault();
-        openOptimizerSync();
+        castLabelsReady().then(ok => { if (ok) openOptimizerSync(); });      // a name typed per casting is what gets synced
     });
 
     // Print FINAL Cover (QC sticker cover; was "Print Shop Folder Cover") — Info tab.
@@ -14240,6 +14247,8 @@ function wireEvents() {
             scheduleInventorySave(itemId, castingId);
             return;
         }
+        // The folder tab label box saves by itself (its own settings row, never the casting row).
+        if (e.target.matches('.pp-cast-card-header input[data-field="tab_label"]')) { castLabelTyped(e.target); return; }
         const card = e.target.closest('.pp-cast-card[data-casting-id]');
         if (!card) return;
         // Only trigger casting save for fields directly on the card header (not nested in body)
@@ -14254,6 +14263,11 @@ function wireEvents() {
         if (e.target.tagName === 'SELECT') e.target.dataset.beforeLabel = e.target.selectedOptions[0]?.dataset.short || e.target.selectedOptions[0]?.text || '';
     });
     castingsList.addEventListener('focusout', (e) => { if (e.target.matches?.('select[data-field="type"]')) return; invRecordEdit(e.target); });
+    castingsList.addEventListener('focusout', (e) => {
+        if (!e.target.matches('.pp-cast-card-header input[data-field="tab_label"]')) return;
+        const id = e.target.closest('.pp-cast-card[data-casting-id]')?.getAttribute('data-casting-id');
+        if (id) saveCastLabel(id, e.target.value);
+    });
     castingsList.addEventListener('focusout', (e) => {
         if (!e.target.matches('.pp-cast-card-header input[data-field="casting_number"], .pp-cast-card-header input[data-field="description"]')) return;
         const id = e.target.closest('.pp-cast-card[data-casting-id]')?.getAttribute('data-casting-id');
@@ -16916,7 +16930,7 @@ function markPhaseRowDefault(input) {
 function phaseNameTooLong(phaseId, name) {
     const top = String(name || '').trim();
     if (!top || phaseNameIsDefault(top)) return false;
-    const casts = (currentCastings || []).filter(c => c.phase_id === phaseId).map(c => formatStickerCasting(c.casting_number));
+    const casts = (currentCastings || []).filter(c => c.phase_id === phaseId && !castLabelOf(c)).map(c => formatStickerCasting(c.casting_number));
     if (!casts.length) casts.push('Cast#10');
     return casts.some(cast => tabLabelHeadTooLong({ top, cast }));
 }
@@ -17945,7 +17959,11 @@ function buildStickerPrintHtml(casting, components, projectName) {
     // phase and cast" - the phase name now starts from the project name, so "project : phase" said it twice). The top
     // line is not part of what the Labels light remembers (shownNow: panel numbers, colors, descriptions), so labels
     // already printed stay green.
-    const headerText = String(phaseName).trim()
+    // Text typed for this casting ("Folder tab label" box on its Casting Inventory card, 2026-12-22) comes first.
+    const ownLabel = castLabelOf(casting);
+    const headerText = ownLabel
+        ? `${ownLabel} : ${castLabel}`
+        : String(phaseName).trim()
         ? `${String(phaseName).trim()} : ${castLabel}`
         : `${cleanProject} : ${castLabel}`;
 
@@ -18081,6 +18099,7 @@ async function handlePrintStickersNow(castingId) {
         }
     }
 
+    if (!(await castLabelsReady())) return;      // the top line may be text typed for this casting
     const projectName = document.getElementById('pp-f-project_name')?.value || '';
     const html = buildStickerPrintHtml(casting, components, projectName);
 
@@ -18814,6 +18833,107 @@ function folderLabelColorName(casting, logs = currentColorLogs) {
     return String((hit || (logs || [])[0])?.name || '').trim();
 }
 
+// ---- Folder tab label typed per casting (user 2026-12-22) ----
+// A box on the Casting Inventory card, above the description. When it holds text, that text names the casting on the
+// folder tab label, on the panel labels (stickers) and in the Optimizer, in place of the phase name (job with phases)
+// or the project name (job without). Empty = as before. Kept in settings rows tab_label:<castingId> (no database
+// change); on the demo copy (window.__OPT_SYNC_DEMO) it is kept in this browser only.
+// A label never prints, and no light is judged, with names that are not in memory for THIS job's castings.
+const CAST_LABEL_PREFIX = 'tab_label:';
+const CAST_LABEL_DEMO = typeof window !== 'undefined' && window.__OPT_SYNC_DEMO === true;
+const CAST_LABEL_DEMO_KEY = 'optSyncDemoLabels';
+let castLabels = new Map();         // casting id -> the typed text
+let castLabelsFor = null;           // the job they were read for (null = not read)
+let castLabelsCover = new Set();    // the casting ids the read covered
+const castLabelTimers = new Map();
+const cleanCastLabel = (v) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+function castLabelDemoRows() { try { return JSON.parse(localStorage.getItem(CAST_LABEL_DEMO_KEY) || '{}') || {}; } catch { return {}; } }
+function castLabelsKnown() {
+    const pn = currentProjectNumber;
+    if (!pn || castLabelsFor !== pn) return false;
+    return CAST_LABEL_DEMO || currentCastings.every(c => String(c.project_number || '') !== String(pn) || castLabelsCover.has(c.id));
+}
+function castLabelOf(casting) { return casting && castLabelsKnown() ? (castLabels.get(casting.id) || '') : ''; }
+async function loadCastLabels() {
+    const pn = currentProjectNumber;
+    if (!pn) { castLabels = new Map(); castLabelsFor = null; castLabelsCover = new Set(); return; }
+    try {
+        let got;
+        const ids = currentCastings.filter(c => String(c.project_number || '') === String(pn)).map(c => c.id);
+        if (CAST_LABEL_DEMO) got = new Map(Object.entries(castLabelDemoRows()));
+        else {
+            const rows = await loadSettingRows(ids.map(id => CAST_LABEL_PREFIX + id), { strict: true });
+            got = new Map([...rows].map(([k, v]) => [k.slice(CAST_LABEL_PREFIX.length), v && v.text]));
+        }
+        if (currentProjectNumber !== pn) return;
+        castLabels = new Map([...got].map(([id, t]) => [id, cleanCastLabel(t)]).filter(([, t]) => t));
+        castLabelsCover = new Set(ids);
+        castLabelsFor = pn;
+        refreshOptimizerSyncButton();
+    } catch (err) {
+        logger.warn('[project-portal] folder tab label names not read:', err);
+        if (currentProjectNumber === pn) { castLabels = new Map(); castLabelsFor = null; castLabelsCover = new Set(); }
+    }
+}
+/** The typed names are needed now (a print, the Optimizer): read them if they are not in memory. False = they could
+ *  not be read, and the caller prints / sends nothing. */
+async function castLabelsReady() {
+    if (!castLabelsKnown()) await loadCastLabels();
+    if (castLabelsKnown()) return true;
+    showToast('The folder tab label names could not be read. Try again in a moment.', 'error', 6000);
+    return false;
+}
+/** What names the casting while its box is empty: the phase on a job with phases, else the project name. */
+function castLabelDefault(casting) {
+    const phase = currentPhasesEnabled ? String(currentPhases.find(p => p.id === casting?.phase_id)?.phase_name || '').trim() : '';
+    return phase || String(document.getElementById('pp-f-project_name')?.value || '').trim().replace(/\s*\n\s*/g, ' ') || 'PROJECT NAME';
+}
+function castLabelTooLong(casting, text) {
+    const top = cleanCastLabel(text);
+    return !!top && tabLabelHeadTooLong({ top, cast: formatStickerCasting(casting?.casting_number) });
+}
+function castLabelMark(input) {
+    const card = input.closest('.pp-cast-card[data-casting-id]');
+    const c = currentCastings.find(x => x.id === card?.getAttribute('data-casting-id'));
+    const tag = card?.querySelector('.pp-cast-label-long');
+    if (tag) tag.hidden = !castLabelTooLong(c, input.value);
+}
+function castLabelTyped(input) {
+    castLabelMark(input);
+    const id = input.closest('.pp-cast-card[data-casting-id]')?.getAttribute('data-casting-id');
+    if (!id) return;
+    clearTimeout(castLabelTimers.get(id));
+    castLabelTimers.set(id, setTimeout(() => saveCastLabel(id, input.value), 700));
+}
+function saveCastLabel(id, value) {
+    clearTimeout(castLabelTimers.get(id)); castLabelTimers.delete(id);
+    return trackSave(saveCastLabelNow(id, cleanCastLabel(value)));
+}
+async function saveCastLabelNow(id, text) {
+    const pn = currentProjectNumber;
+    if (!pn || !currentCastings.some(x => x.id === id)) return;
+    try {
+        if (!castLabelsKnown()) await loadCastLabels();
+        if (currentProjectNumber !== pn) return;
+        if (!castLabelsKnown()) throw new Error('the saved names could not be read');
+        if (text === (castLabels.get(id) || '')) return;
+        if (CAST_LABEL_DEMO) {
+            const kept = castLabelDemoRows();
+            if (text) kept[id] = text; else delete kept[id];
+            localStorage.setItem(CAST_LABEL_DEMO_KEY, JSON.stringify(kept));
+        } else {
+            await setSettingRow(CAST_LABEL_PREFIX + id, text ? { text, project_number: pn } : null);
+        }
+        if (currentProjectNumber !== pn) return;
+        if (text) castLabels.set(id, text); else castLabels.delete(id);
+        tabLabelSoon();                        // the Folder Tab Label light follows what the label says
+        refreshOptimizerSyncButton(true);      // and so does the name the Optimizer should have
+    } catch (err) {
+        logger.error('[project-portal] save folder tab label name failed:', err);
+        showToast('The folder tab label was not saved: ' + (err.message || err), 'error', 6000);
+    }
+}
+
 // ---- What a folder tab label says, and its light on the Releasability Board ----
 // Red until it is printed; green when printed; orange when what it says changed after the print; green again when
 // that is put back or it is printed again. The print remembers what it said in its own row's note: [inv:ft=<sig>].
@@ -18824,11 +18944,12 @@ const TAB_LABEL = 'Folder Tab Label';
 const TAB_NOTE_TAIL = ' changed after the folder tab label was printed — print it again';
 const tabLabelPrinting = new Map();     // casting id -> what the label being printed says (read by stampPrinted)
 let tabLabelTimer = null, tabLabelBusy = false;
-/** { kind: 'h' (starts with the phase) | 'p' (starts with the project name), top, cast, color } */
+/** { kind: 'f' (starts with the text typed for this casting) | 'h' (the phase) | 'p' (the project name), top, cast, color } */
 function tabLabelText(casting, projectName, logs = currentColorLogs) {
+    const own = castLabelOf(casting);
     const phase = currentPhasesEnabled ? String(currentPhases.find(p => p.id === casting.phase_id)?.phase_name || '').trim() : '';
     const project = String(projectName || '').trim().replace(/\s*\n\s*/g, ' ');
-    return { kind: phase ? 'h' : 'p', top: phase || project || 'PROJECT NAME', cast: formatStickerCasting(casting.casting_number), color: folderLabelColorName(casting, logs) };
+    return { kind: own ? 'f' : phase ? 'h' : 'p', top: own || phase || project || 'PROJECT NAME', cast: formatStickerCasting(casting.casting_number), color: folderLabelColorName(casting, logs) };
 }
 function tabLabelSig(t) { return t.kind + invHash(t.top) + '.' + invHash(t.cast) + '.' + invHash(t.color); }
 function tabLabelMark(r) {
@@ -18841,7 +18962,7 @@ function isTabLabelNote(r) { return msNote(r).endsWith(TAB_NOTE_TAIL); }
 function tabLabelDiff(printed, t) {
     const was = String(printed || '').split('.'), now = tabLabelSig(t).split('.');
     const out = [];
-    if (was[0] !== now[0]) out.push(t.kind === 'h' ? 'Phase' : 'Project name');
+    if (was[0] !== now[0]) out.push(t.kind === 'f' || was[0].charAt(0) === 'f' ? 'Folder tab label text' : t.kind === 'h' ? 'Phase' : 'Project name');
     if (was[1] !== now[1]) out.push('Cast number');
     if (was[2] !== now[2]) out.push('Color log');
     return out;
@@ -18854,7 +18975,7 @@ function tabLabelNeedsReprint(castingId) { const r = msRow(castingId, TAB_LABEL)
 /** Somebody is still typing one of the names a label shows. */
 function tabLabelTyping() {
     const a = document.activeElement;
-    return !!a && (a.id === 'pp-f-project_name' || !!a.matches?.('input[data-action="phase-rename"], .pp-cast-card input[data-field="casting_number"], #pp-cl-name'));
+    return !!a && (a.id === 'pp-f-project_name' || !!a.matches?.('input[data-action="phase-rename"], .pp-cast-card input[data-field="casting_number"], .pp-cast-card input[data-field="tab_label"], #pp-cl-name'));
 }
 /** Check the folder tab label lights of the job in a moment. Never awaited, never throws. */
 function tabLabelSoon(delay = 900) {
@@ -18878,6 +18999,10 @@ async function tabLabelCheck() {
     });
     if (!cands().length) return;
     if (currentPhasesEnabled && phasesLoadedFor !== pn) return;         // the phase names are not in memory: cannot tell
+    if (!castLabelsKnown()) {                                           // the names typed per casting are not in memory: read them, then ask again
+        loadCastLabels().then(() => { if (currentProjectNumber === pn && castLabelsKnown()) tabLabelSoon(300); });
+        return;
+    }
     tabLabelBusy = true;
     try {
         const logs = await loadColorLogsForProject(pn);                 // fresh: a log may have been renamed on another screen
@@ -18955,6 +19080,7 @@ async function openPrintLabelModal() {
     } catch (err) {
         logger.error('[project-portal] print-label preload failed:', err);
     }
+    if (!(await castLabelsReady())) return;      // the names typed per casting: no label is shown or printed without them
 
     const castings = currentCastings || [];
     const projectName = document.getElementById('pp-f-project_name')?.value || '';
@@ -18981,13 +19107,13 @@ async function openPrintLabelModal() {
             const t = tabLabelText(c, projectName);
             const desc = (c.description || '').trim();
             const r = msOn() ? msRow(c.id, TAB_LABEL) : null;
-            const off = unnamedIds.has(c.phase_id);
+            const off = t.kind !== 'f' && unnamedIds.has(c.phase_id);
             const long = !off && tabLabelHeadTooLong(t);
             const tip = off ? 'The phase is not named yet: name it on Project Info first' : !msOn() ? '' : !r ? 'Not printed yet' : r.status === MS.GREEN ? `Printed${msWhen(r) ? ' ' + msWhen(r) : ''}, still right` : (msNote(r) || 'Not printed yet');
             return `<label class="pp-print-label-row${off ? ' pp-print-label-row-off' : ''}"${tip ? ` title="${escapeAttr(tip)}"` : ''}>
                     <input type="checkbox" value="${escapeAttr(c.id)}"${due(c) && !off ? ' checked' : ''}${off ? ' disabled' : ''}>
                     ${msOn() ? msDot(r?.status || MS.RED) : ''}
-                    <span class="pp-pl-cast">${t.kind === 'h' ? escapeHtml(t.top) + ' : ' : ''}${escapeHtml(t.cast)}${desc ? ` <span class="pp-pl-desc">${escapeHtml(desc)}</span>` : ''}${off ? ' <span class="pp-pl-tag-off">phase not named yet</span>' : ''}${long ? ' <span class="pp-pl-tag-long" title="The top line is wider than the label. The printer cuts the end off. Shorten the phase name.">too long for the label</span>' : ''}</span>
+                    <span class="pp-pl-cast">${t.kind !== 'p' ? escapeHtml(t.top) + ' : ' : ''}${escapeHtml(t.cast)}${desc ? ` <span class="pp-pl-desc">${escapeHtml(desc)}</span>` : ''}${off ? ' <span class="pp-pl-tag-off">phase not named yet</span>' : ''}${long ? ' <span class="pp-pl-tag-long" title="The top line is wider than the label. The printer cuts the end off. Shorten the phase name.">too long for the label</span>' : ''}</span>
                     <span class="pp-pl-color${t.color ? '' : ' pp-pl-color-empty'}">${escapeHtml(t.color || 'No color log')}</span>
                 </label>`;
         }).join('');
@@ -19081,6 +19207,7 @@ function tabLabelUnnamedPhases(castings) {
     if (!currentPhasesEnabled) return [];
     const out = [];
     for (const c of (castings || [])) {
+        if (castLabelOf(c)) continue;               // its label starts with the text typed for it, not with the phase
         const ph = currentPhases.find(p => p.id === c.phase_id);
         if (ph && phaseNameIsDefault(ph.phase_name) && !out.includes(ph)) out.push(ph);
     }
@@ -19139,6 +19266,11 @@ function printFolderTabLabels(castings) {
     if (unnamed.length) {            // nothing is printed, no light moves
         if (reprintRunning) reprintSaid = 'the phase is not named yet';
         showTabLabelPhaseStop(unnamed);
+        return;
+    }
+    if (!castLabelsKnown()) {            // the names typed per casting are not in memory: nothing is printed, no light moves
+        if (reprintRunning) reprintSaid = 'the folder tab label names could not be read';
+        castLabelsReady();
         return;
     }
     const projectName = (document.getElementById('pp-f-project_name')?.value || '').trim();

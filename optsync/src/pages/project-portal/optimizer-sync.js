@@ -158,15 +158,17 @@ async function send(changes) {
 
 /* ------------------------------------------------------------------ the rules */
 
-/** The name the portal gives a casting: the phase on a job with phases, else the project name; then the cast. */
+/** The name the portal gives a casting: the text typed in the casting's "Folder tab label" box when there is one
+ *  (user 2026-12-22: it comes before the phase and before the project name), else the phase on a job with phases,
+ *  else the project name; then the cast. */
 export function portalNameOf(job, cast) {
-    const top = (job.phased && cast.phaseName) ? cast.phaseName : clean(job.name);
+    const top = clean(cast.label) || ((job.phased && cast.phaseName) ? cast.phaseName : clean(job.name));
     return top ? top + ' Cast #' + trim(cast.number) : '';
 }
 
 /**
  * Where the job stands in the Optimizers.
- *   job   = { number, name, phased, phases: [{ id, name }], castings: [{ id, number, phaseId }] }
+ *   job   = { number, name, phased, phases: [{ id, name }], castings: [{ id, number, phaseId, label }] }
  *   files = loadOptimizers()
  * -> { job, casts: [{ id, number, phaseId, phaseName, want, rows, near, state }], orphans, nearJobRows, months, anyRow }
  *    state: 'synced' | 'different' | 'missing' | 'twice' | 'nonumber' | 'noname'
@@ -187,7 +189,8 @@ export function optimizerStatus(job, files) {
     const casts = (job.castings || []).map((c) => {
         const number = trim(c.number);
         const pn = job.phased ? (phaseName.get(c.phaseId) || '') : '';
-        const want = portalNameOf(job, { number, phaseName: pn });
+        const label = clean(c.label);
+        const want = portalNameOf(job, { number, phaseName: pn, label });
         const mine = number ? rows.filter((r) => r.cast === number) : [];
         const near = number ? rows.filter((r) => r.cast !== number && loose(r.cast) === loose(number)) : [];
         let state;
@@ -196,7 +199,7 @@ export function optimizerStatus(job, files) {
         else if (!mine.length) state = 'missing';
         else if (!want) state = 'noname';
         else state = mine.every((r) => r.name === want) ? 'synced' : 'different';
-        return { id: c.id, number, phaseId: c.phaseId || null, phaseName: pn, want, rows: mine, near, state };
+        return { id: c.id, number, phaseId: c.phaseId || null, phaseName: pn, label, want, rows: mine, near, state };
     });
     const known = new Set(casts.map((c) => c.number));
     const orphans = rows.filter((r) => !known.has(r.cast)).map((r) => ({ ...r, near: (casts.find((c) => loose(c.number) === loose(r.cast)) || {}).number || '' }));
@@ -348,7 +351,7 @@ function castRow(c) {
     }
     return '<label class="pp-os-cast s-' + c.state + '"><input type="checkbox" data-cast="' + esc(c.id) + '"' + (view.picked.has(c.id) ? ' checked' : '') + '>' +
         '<span class="pp-os-num">' + esc(c.number || '?') + '</span>' +
-        '<span class="pp-os-want"><b>' + esc(c.want || '(no name)') + '</b>' + (detail ? '<small>' + detail + '</small>' : '') + '</span>' +
+        '<span class="pp-os-want"><b>' + esc(c.want || '(no name)') + (c.label ? '<i class="pp-os-own" title="This name comes from the Folder tab label box of the casting (Casting Inventory)">folder tab label</i>' : '') + '</b>' + (detail ? '<small>' + detail + '</small>' : '') + '</span>' +
         '<span class="pp-os-pill p-' + pill[1] + '">' + pill[0] + '</span></label>';
 }
 const tally = (casts) => {
