@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Optimizer name sync - DEMO</title>
+<style>
+  :root { --ink:#0f172a; --mute:#64748b; --line:#cbd5e1; --bg:#f1f5f9; --card:#fff; --navy:#1e3a8a; --green:#16a34a; --amber:#b45309; --red:#b91c1c; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 "Segoe UI", Arial, sans-serif; color:var(--ink); background:var(--bg); }
+  .demo-band { background:#7c2d12; color:#fff; padding:8px 16px; font-weight:600; }
+  .demo-band small { font-weight:400; opacity:.9; display:block; }
+  header { background:var(--card); border-bottom:1px solid var(--line); padding:10px 16px; display:flex; flex-wrap:wrap; gap:10px 14px; align-items:center; position:sticky; top:0; z-index:5; }
+  header h1 { font-size:17px; margin:0 10px 0 0; }
+  button { font:inherit; padding:6px 12px; border:1px solid var(--line); border-radius:6px; background:#fff; cursor:pointer; }
+  button:hover { background:#f8fafc; }
+  button.primary { background:var(--navy); border-color:var(--navy); color:#fff; font-weight:600; }
+  button.primary:hover { background:#1e40af; }
+  button.small { padding:2px 8px; font-size:12px; }
+  select, input[type=text] { font:inherit; padding:5px 7px; border:1px solid var(--line); border-radius:6px; background:#fff; }
+  label.inline { display:inline-flex; gap:6px; align-items:center; }
+  .status { color:var(--mute); font-size:13px; }
+  main { display:grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap:14px; padding:14px 16px; align-items:start; }
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+  section.panel { background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  .panel > h2 { margin:0; padding:9px 12px; font-size:14px; letter-spacing:.03em; text-transform:uppercase; color:#fff; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .panel > h2 small { text-transform:none; letter-spacing:0; font-weight:400; opacity:.9; }
+  .sheet > h2 { background:#166534; } .portal > h2 { background:var(--navy); } .log > h2 { background:#334155; }
+  .tools { padding:8px 12px; display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; border-bottom:1px solid var(--line); background:#f8fafc; }
+  .scroll { max-height: calc(100vh - 250px); min-height:260px; overflow:auto; }
+  table.grid { border-collapse:collapse; width:100%; }
+  table.grid th { position:sticky; top:0; background:#e2e8f0; text-align:left; padding:5px 6px; font-size:12px; z-index:1; }
+  table.grid td { border-top:1px solid #e2e8f0; padding:2px 4px; vertical-align:top; }
+  table.grid tr.name td { border-top:2px solid #94a3b8; background:#fdf2f2; }
+  table.grid tr.desc td { background:#fff; }
+  td.rownum { color:var(--mute); font-size:11px; width:34px; text-align:right; padding-top:7px; }
+  td.cell { position:relative; }
+  td.cell input { width:100%; border:1px solid transparent; background:transparent; padding:4px 5px; border-radius:4px; }
+  td.cell input:hover { border-color:var(--line); } td.cell input:focus { border-color:var(--navy); background:#fff; outline:none; }
+  tr.name td.cell input.nm { font-weight:600; }
+  td.job { width:86px; } td.cast { width:76px; } td.state { width:150px; font-size:12px; padding-top:7px; white-space:nowrap; }
+  td.cell.changed input { background:#dcfce7; border-color:#86efac; }
+  td.cell.hasnote::after { content:""; position:absolute; top:0; right:0; border-style:solid; border-width:0 9px 9px 0; border-color:transparent #f59e0b transparent transparent; }
+  td.cell.warn::after { border-right-color:#dc2626; }
+  .notetext { font-size:12px; color:var(--amber); padding:0 5px 4px; font-style:italic; }
+  .notetext.warn { color:var(--red); }
+  body:not(.shownotes) .notetext { display:none; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:999px; font-weight:600; font-size:11px; }
+  .pill.ok { background:#dcfce7; color:#166534; } .pill.no { background:#e2e8f0; color:#475569; } .pill.near { background:#fee2e2; color:#991b1b; } .pill.new { background:#dbeafe; color:#1e40af; margin-left:4px; }
+  .job-card { border-top:1px solid var(--line); }
+  .job-card > summary { padding:7px 12px; cursor:pointer; display:flex; gap:8px; align-items:center; list-style:none; }
+  .job-card > summary::-webkit-details-marker { display:none; }
+  .job-card > summary::before { content:"\25B8"; color:var(--mute); } .job-card[open] > summary::before { content:"\25BE"; }
+  .job-num { background:#dcfce7; color:#166534; border-radius:999px; padding:0 8px; font-weight:700; font-size:12px; }
+  .job-body { padding:4px 12px 12px 30px; }
+  .job-body .row { display:flex; gap:8px; align-items:center; margin:4px 0; }
+  .job-body .row > span.lab { width:96px; color:var(--mute); font-size:12px; flex:none; }
+  .job-body input[type=text] { flex:1; min-width:0; }
+  .job-body .castrow input.cn { flex:0 0 74px; } .job-body .castrow select { flex:0 0 150px; max-width:150px; }
+  .phase-tag { background:#fed7aa; color:#7c2d12; border-radius:999px; padding:0 8px; font-size:11px; font-weight:700; }
+  .log .body { padding:8px 12px; font-size:13px; max-height:240px; overflow:auto; }
+  .log .body .run { font-weight:700; margin-top:6px; }
+  .log .body .ch { padding-left:14px; } .log .body .ch b { font-weight:600; } .log .body .from { color:var(--mute); text-decoration:line-through; }
+  .try { grid-column: 1 / -1; }
+  .try ol { margin:8px 12px 12px 32px; padding:0; } .try li { margin:3px 0; }
+  .try > h2 { background:#475569; }
+  .wide { grid-column: 1 / -1; }
+  #err { background:#fee2e2; color:#991b1b; padding:8px 16px; display:none; white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<div class="demo-band">DEMO PAGE &mdash; nothing here is saved anywhere.
+  <small>It reads the real Optimizer sheet and the real portal once when it opens. After that everything happens in this browser tab only. The sheet, the portal, the weekly and the board are never written to. Refresh the page to start again.</small>
+</div>
+<div id="err"></div>
+<header>
+  <h1>Optimizer name sync</h1>
+  <label class="inline">Optimizer <select id="month"></select></label>
+  <button id="preview" title="Lists what a run would change. Changes nothing.">Preview</button>
+  <button id="sync" class="primary" title="One run of the script, now">Sync now</button>
+  <label class="inline" title="The real script runs every 5 minutes. Here it is every 10 seconds so you can watch it."><input type="checkbox" id="auto"> Run by itself <span id="countdown" class="status"></span></label>
+  <label class="inline">Line under the name <select id="descmode">
+    <option value="always">portal description replaces it</option>
+    <option value="blank">fill in only where empty</option>
+    <option value="never">leave it alone</option></select></label>
+  <label class="inline"><input type="checkbox" id="shownotes" checked> Show the cell notes</label>
+  <button id="reset" title="Throw away everything done here and read the real sheet and portal again">Start over</button>
+  <span id="status" class="status">Loading&hellip;</span>
+</header>
+<main>
+  <section class="panel try wide">
+    <h2>Things to try</h2>
+    <ol>
+      <li>Press <b>Sync now</b>. Every row whose job number and cast number are in the portal gets the portal's name. Green cells are what changed. The orange corner is a note with what was typed before.</li>
+      <li>On the right, open a job and <b>rename a phase</b> (or the project). Press Sync now: the Optimizer follows.</li>
+      <li>On the left press <b>+ Add a row</b>, type a job number, a cast number the portal does not have yet, and any name. Sync: the row stays as typed. Now add that casting on the right (<b>+ Add a casting</b>) and sync again: the name follows.</li>
+      <li>Change a cast number on the left to small letters (for example <b>t5</b>). Sync: the row is not renamed and a red-corner note says why.</li>
+      <li>Retype a synced name by hand. Sync: the portal name comes back.</li>
+    </ol>
+  </section>
+
+  <section class="panel sheet">
+    <h2>Optimizer <small id="sheet-title">(pretend copy)</small></h2>
+    <div class="tools">
+      <button id="addrow">+ Add a row</button>
+      <label class="inline">Find <input type="text" id="find" placeholder="job number or name" size="18"></label>
+      <span id="counts" class="status"></span>
+    </div>
+    <div class="scroll"><table class="grid"><thead><tr><th></th><th>Project #</th><th>Cast</th><th>Name / line under it</th><th>Portal</th></tr></thead><tbody id="rows"></tbody></table></div>
+  </section>
+
+  <section class="panel portal">
+    <h2>Portal <small>(pretend copy: only the jobs on this Optimizer)</small></h2>
+    <div class="tools">
+      <button id="addjob">+ Add a job</button>
+      <span class="status">Change a name here, then sync.</span>
+    </div>
+    <div class="scroll" id="jobs"></div>
+  </section>
+
+  <section class="panel log wide">
+    <h2>What the script did <small>(the same lines the real script writes to its log)</small></h2>
+    <div class="body" id="log">Nothing yet. Press Preview or Sync now.</div>
+  </section>
+</main>
+
+<script type="module">
+// ---------------------------------------------------------------------------------------------------------------
+// The page keeps a pretend sheet (GRID) and a pretend portal (PORTAL) in memory and runs the REAL script on them:
+// SpreadsheetApp / UrlFetchApp / LockService / Logger below are stand-ins that only touch that memory.
+// The only network traffic of this page: GET requests when it opens (the Sheets API and the portal's read API).
+// ---------------------------------------------------------------------------------------------------------------
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const fail = (e) => { const b = $('err'); b.style.display = 'block'; b.textContent = 'Could not load: ' + (e && e.message ? e.message : e); $('status').textContent = ''; };
+
+let KEYS = null, MONTHS = [], GRID = null, PORTAL = null, LOGLINES = [], CHANGED = new Set(), ADDED = new Set(), WRITES = 0;
+const WEEKLY = '1ReBnudzH_QAY6e45wwpf_sHd2OF1Akkppm0S7NmZ_ws';
+
+async function sheetsGet(path) {
+  const r = await fetch('https://sheets.googleapis.com/v4/spreadsheets/' + path + (path.includes('?') ? '&' : '?') + 'key=' + KEYS.sheets);
+  if (!r.ok) throw new Error('Google Sheets answered ' + r.status);
+  return r.json();
+}
+async function portalGet(path) {
+  const r = await fetch(KEYS.url + '/rest/v1/' + path, { headers: { apikey: KEYS.anon, Authorization: 'Bearer ' + KEYS.anon } });
+  if (!r.ok) throw new Error('The portal answered ' + r.status);
+  return r.json();
+}
+const idOf = (u) => { const m = String(u || '').match(/\/d\/([A-Za-z0-9_-]+)/); return m ? m[1] : String(u || '').trim(); };
+
+async function loadMonths() {
+  const e = await sheetsGet(WEEKLY + '/values/' + encodeURIComponent("'Primary Live List 2'!E1:E4"));
+  const tabs = (e.values || []).map((r) => (r[0] || '').trim()).filter(Boolean);
+  const out = [];
+  for (const tab of tabs) {
+    const f = await sheetsGet(WEEKLY + '/values/' + encodeURIComponent("'" + tab.replace(/'/g, "''") + "'!F1"));
+    const id = idOf(((f.values || [[]])[0] || [])[0]);
+    if (id) out.push({ tab, id });
+  }
+  return out;
+}
+async function loadGrid(month) {
+  const t = await sheetsGet(month.id + '/values/' + encodeURIComponent("'Task List'!F2"));
+  const gridTab = (((t.values || [[]])[0] || [])[0] || '').trim();
+  const j = await sheetsGet(month.id + '?ranges=' + encodeURIComponent("'" + gridTab.replace(/'/g, "''") + "'!A1:C1300") +
+    '&fields=' + encodeURIComponent('properties.title,sheets(data(rowData(values(formattedValue,note,userEnteredValue))))'));
+  const rd = (((j.sheets || [])[0] || {}).data || [{}])[0].rowData || [];
+  const rows = rd.map((r) => { const v = r.values || []; const g = (i, k) => (v[i] && v[i][k]) || ''; return { a: g(0, 'formattedValue'), b: g(1, 'formattedValue'), c: g(2, 'formattedValue'), f: (v[2] && v[2].userEnteredValue && v[2].userEnteredValue.formulaValue) || '', n: g(2, 'note') }; });
+  while (rows.length && !(rows[rows.length - 1].a || rows[rows.length - 1].b || rows[rows.length - 1].c)) rows.pop();
+  return { title: j.properties.title, tab: gridTab, rows };
+}
+async function loadPortal(grid) {
+  const jobs = new Set();
+  grid.rows.forEach((r, i) => { if (i >= 5 && r.a.trim() && r.b.trim()) { jobs.add(r.a.trim()); jobs.add(r.a.trim().toUpperCase()); jobs.add(r.a.trim().toLowerCase()); } });
+  const list = encodeURIComponent('(' + [...jobs].map((j) => '"' + j.replace(/["\\]/g, '') + '"').join(',') + ')');
+  if (!jobs.size) return { projects: [], phases: [], castings: [] };
+  const [projects, phases, castings] = await Promise.all([
+    portalGet('projects?select=project_number,project_name,phases_enabled&project_number=in.' + list),
+    portalGet('project_phases?select=id,phase_name,project_number,sort_order&project_number=in.' + list + '&order=sort_order'),
+    portalGet('project_castings?select=project_number,casting_number,phase_id,description,sort_order&project_number=in.' + list + '&order=sort_order')
+  ]);
+  return { projects, phases, castings };
+}
+
+// ---- stand-ins for the Google services the script uses (memory only) ----
+function sheetOver(cellsOf) {
+  return {
+    getLastRow: () => cellsOf().length,
+    getRange(r, c, nr, nc) {
+      nr = nr || 1; nc = nc || 1;
+      const pick = (fn) => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, k) => fn(cellsOf()[r - 1 + i] || {}, c + k)));
+      const rng = {
+        getDisplayValues: () => pick((row, col) => String((col === 1 ? row.a : col === 2 ? row.b : col === 3 ? row.c : row['x' + col]) || '')),
+        getFormulas: () => pick((row, col) => (col === 3 ? (row.f || '') : '')),
+        getNotes: () => pick((row, col) => (col === 3 ? (row.n || '') : '')),
+        setNumberFormat: () => rng,
+        setValue(v) { if (c !== 3) throw new Error('The script tried to write outside column C'); GRID.rows[r - 1].c = String(v); GRID.rows[r - 1].f = ''; CHANGED.add(r); WRITES++; return rng; },
+        setNote(v) { if (c !== 3) throw new Error('The script tried to write outside column C'); GRID.rows[r - 1].n = String(v); WRITES++; return rng; }
+      };
+      return rng;
+    }
+  };
+}
+window.SpreadsheetApp = {
+  openById: () => ({
+    getName: () => GRID.title + ' (pretend copy)',
+    getSheetByName: (name) => name === 'Task List' ? sheetOver(() => [{}, { x6: GRID.tab }]) : name === GRID.tab ? sheetOver(() => GRID.rows) : null
+  }),
+  flush() {}
+};
+window.UrlFetchApp = {
+  fetch(url) {
+    const m = String(url).match(/\/rest\/v1\/([a-z_]+)\?(.*)$/); const table = m && m[1];
+    const q = decodeURIComponent((m && m[2]) || ''); const inList = (q.match(/project_number=in\.\((.*)\)/) || [])[1] || '';
+    const want = new Set(inList.split(',').map((s) => s.replace(/^"|"$/g, '')));
+    const src = table === 'projects' ? PORTAL.projects : table === 'project_phases' ? PORTAL.phases : table === 'project_castings' ? PORTAL.castings : [];
+    const rows = src.filter((r) => want.has(String(r.project_number)));
+    return { getResponseCode: () => 200, getContentText: () => JSON.stringify(rows) };
+  }
+};
+window.LockService = { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) };
+window.Logger = { log: (s) => LOGLINES.push(String(s)) };
+window.ScriptApp = { getProjectTriggers: () => [], deleteTrigger() {}, newTrigger() { throw new Error('not in the demo'); } };
+
+// ---- drawing ----
+function portalIndex() { return window.buildPortal_(PORTAL.projects, PORTAL.phases, PORTAL.castings); }
+function stateOf(row, idx) {
+  const job = row.a.trim(), cast = row.b.trim(); const pj = idx.jobs[job];
+  if (!pj) return (idx.looseJobs[window.loose_(job)] || []).length ? ['near', 'job: capitals / spaces'] : ['no', 'job not in the portal'];
+  const l = pj.casts[cast] || [];
+  if (l.length === 1) return ['ok', 'connected'];
+  if (l.length > 1) return ['near', 'cast in two phases'];
+  return (pj.loose[window.loose_(cast)] || []).length ? ['near', 'cast: capitals / spaces'] : ['no', 'cast not in the portal yet'];
+}
+function drawSheet() {
+  const idx = portalIndex(); const find = $('find').value.trim().toLowerCase();
+  const html = []; let total = 0, ok = 0;
+  const order = [];
+  GRID.rows.forEach((row, i) => { if (i >= 5 && row.a.trim() && row.b.trim()) order.push(i); });
+  order.sort((x, y) => (ADDED.has(y) - ADDED.has(x)) || (x - y));
+  // rows the person is still typing (job or cast empty) that were added here
+  [...ADDED].filter((i) => !order.includes(i)).sort((x, y) => y - x).forEach((i) => order.unshift(i));
+  for (const i of order) {
+    const row = GRID.rows[i], next = GRID.rows[i + 1]; const hasDesc = next && !next.a.trim() && !next.b.trim();
+    const complete = row.a.trim() && row.b.trim();
+    const st = complete ? stateOf(row, idx) : ['no', 'type a job and a cast number'];
+    if (complete) { total++; if (st[0] === 'ok') ok++; }
+    if (find && !(row.a + ' ' + row.b + ' ' + row.c + ' ' + (hasDesc ? next.c : '')).toLowerCase().includes(find)) continue;
+    const noteCls = (n) => n ? ' hasnote' + (n.indexOf('Portal sync: not connected') === 0 ? ' warn' : '') : '';
+    const noteDiv = (n) => n ? '<div class="notetext' + (n.indexOf('Portal sync: not connected') === 0 ? ' warn' : '') + '">' + esc(n) + '</div>' : '';
+    html.push('<tr class="name"><td class="rownum">' + (i + 1) + '</td>' +
+      '<td class="cell job"><input data-r="' + i + '" data-k="a" value="' + esc(row.a) + '"></td>' +
+      '<td class="cell cast"><input data-r="' + i + '" data-k="b" value="' + esc(row.b) + '"></td>' +
+      '<td class="cell' + (CHANGED.has(i + 1) ? ' changed' : '') + noteCls(row.n) + '" title="' + esc(row.n) + '"><input class="nm" data-r="' + i + '" data-k="c" value="' + esc(row.c) + '" placeholder="name typed by hand">' + noteDiv(row.n) + '</td>' +
+      '<td class="state"><span class="pill ' + st[0] + '">' + esc(st[1]) + '</span>' + (ADDED.has(i) ? '<span class="pill new">added here</span>' : '') + '</td></tr>');
+    if (hasDesc) html.push('<tr class="desc"><td class="rownum">' + (i + 2) + '</td><td></td><td></td>' +
+      '<td class="cell' + (CHANGED.has(i + 2) ? ' changed' : '') + noteCls(next.n) + '" title="' + esc(next.n) + '"><input data-r="' + (i + 1) + '" data-k="c" value="' + esc(next.c) + '" placeholder="line under the name">' + noteDiv(next.n) + '</td><td></td></tr>');
+  }
+  $('rows').innerHTML = html.join('');
+  $('counts').textContent = total + ' rows with a job and cast number · ' + ok + ' connected to the portal · ' + (total - ok) + ' not';
+  $('sheet-title').textContent = '(pretend copy of "' + GRID.title + '", tab ' + GRID.tab + ')';
+}
+function drawPortal(keepOpen) {
+  const open = new Set(keepOpen || [...document.querySelectorAll('.job-card[open]')].map((d) => d.dataset.job));
+  const html = [];
+  const projects = PORTAL.projects.slice().sort((a, b) => String(a.project_number).localeCompare(String(b.project_number)));
+  projects.forEach((p) => {
+    const pi = PORTAL.projects.indexOf(p);
+    const phases = PORTAL.phases.filter((ph) => ph.project_number === p.project_number);
+    const casts = PORTAL.castings.filter((c) => c.project_number === p.project_number);
+    html.push('<details class="job-card" data-job="' + esc(p.project_number) + '"' + (open.has(String(p.project_number)) ? ' open' : '') + '><summary><span class="job-num">' + esc(p.project_number) + '</span><b>' + esc(String(p.project_name || '').replace(/\s+/g, ' ')) + '</b>' +
+      (p.phases_enabled ? '<span class="phase-tag">' + phases.length + ' phases</span>' : '') + '<span class="status">' + casts.length + ' castings</span></summary><div class="job-body">' +
+      '<div class="row"><span class="lab">Project name</span><input type="text" data-t="projects" data-i="' + pi + '" data-k="project_name" value="' + esc(String(p.project_name || '').replace(/\s+/g, ' ')) + '"></div>');
+    phases.forEach((ph) => html.push('<div class="row"><span class="lab">Phase name</span><input type="text" data-t="phases" data-i="' + PORTAL.phases.indexOf(ph) + '" data-k="phase_name" value="' + esc(ph.phase_name) + '"></div>'));
+    html.push('<div class="row"><span class="lab">Castings</span><span class="status">cast number' + (p.phases_enabled ? ' · phase' : '') + ' · description</span></div>');
+    casts.forEach((c) => {
+      const ci = PORTAL.castings.indexOf(c);
+      html.push('<div class="row castrow"><span class="lab"></span><input type="text" class="cn" data-t="castings" data-i="' + ci + '" data-k="casting_number" value="' + esc(c.casting_number) + '">' +
+        (p.phases_enabled ? '<select data-t="castings" data-i="' + ci + '" data-k="phase_id">' + phases.map((ph) => '<option value="' + esc(ph.id) + '"' + (ph.id === c.phase_id ? ' selected' : '') + '>' + esc(ph.phase_name) + '</option>').join('') + '</select>' : '') +
+        '<input type="text" data-t="castings" data-i="' + ci + '" data-k="description" value="' + esc(c.description || '') + '" placeholder="casting description"></div>');
+    });
+    html.push('<div class="row"><span class="lab"></span><button class="small" data-addcast="' + esc(p.project_number) + '">+ Add a casting</button></div></div></details>');
+  });
+  $('jobs').innerHTML = html.join('') || '<div class="tools">No job of this Optimizer is in the portal.</div>';
+}
+function drawLog(title) {
+  const out = ['<div class="run">' + esc(title) + '</div>'];
+  LOGLINES.forEach((l) => {
+    const m = l.match(/^  row (\d+) (name|description): "([\s\S]*)"  ->  "([\s\S]*)"$/);
+    if (m) out.push('<div class="ch">row ' + m[1] + ' ' + m[2] + ': <span class="from">' + esc(m[3]) + '</span> &rarr; <b>' + esc(m[4]) + '</b></div>');
+    else out.push('<div class="' + (l.indexOf('  ') === 0 ? 'ch' : '') + '">' + esc(l) + '</div>');
+  });
+  $('log').innerHTML = out.join(''); $('log').scrollTop = 0;
+}
+
+// ---- the buttons ----
+function runScript(dry) {
+  window.CFG.TEST_COPIES = ['demo']; window.CFG.SYNC_DESCRIPTION = $('descmode').value;
+  LOGLINES = []; if (!dry) CHANGED = new Set(); WRITES = 0;
+  const s = dry ? window.previewOnly() : window.syncNow();
+  const when = new Date().toLocaleTimeString();
+  drawLog((dry ? 'PREVIEW at ' + when + ' - nothing was changed. A run would change: ' : 'Run at ' + when + ': ') + s.names + ' names, ' + s.descriptions + ' lines under the name, ' + s.notes + ' notes only');
+  if (!dry) drawSheet();
+  $('status').textContent = dry ? 'Preview only: nothing changed.' : (s.names + s.descriptions + s.notes ? 'Synced: ' + s.names + ' names, ' + s.descriptions + ' lines, ' + s.notes + ' notes.' : 'Synced: everything already matches the portal.');
+  return s;
+}
+$('preview').onclick = () => runScript(true);
+$('sync').onclick = () => runScript(false);
+let timer = null, left = 0;
+$('auto').onchange = () => {
+  clearInterval(timer); $('countdown').textContent = '';
+  if (!$('auto').checked) return;
+  left = 10;
+  timer = setInterval(() => { left--; if (left <= 0) { if (!document.activeElement || document.activeElement.tagName !== 'INPUT') runScript(false); left = 10; } $('countdown').textContent = '(next check in ' + left + ' s; the real one runs every 5 minutes)'; }, 1000);
+};
+$('shownotes').onchange = () => document.body.classList.toggle('shownotes', $('shownotes').checked);
+$('find').oninput = drawSheet;
+$('rows').addEventListener('change', (e) => {
+  const t = e.target; if (!t.dataset || t.dataset.r === undefined) return;
+  GRID.rows[+t.dataset.r][t.dataset.k] = t.value; if (t.dataset.k === 'c') GRID.rows[+t.dataset.r].f = '';
+  CHANGED.delete(+t.dataset.r + 1); drawSheet();
+});
+$('addrow').onclick = () => {
+  GRID.rows.push({ a: '', b: '', c: '', f: '', n: '' }, { a: '', b: '', c: '', f: '', n: '' });
+  ADDED.add(GRID.rows.length - 2); $('find').value = ''; drawSheet();
+  const first = $('rows').querySelector('input[data-r="' + (GRID.rows.length - 2) + '"][data-k="a"]'); if (first) first.focus();
+};
+$('jobs').addEventListener('change', (e) => {
+  const t = e.target; if (!t.dataset || !t.dataset.t) return;
+  PORTAL[t.dataset.t][+t.dataset.i][t.dataset.k] = t.value; drawPortal(); drawSheet();
+});
+$('jobs').addEventListener('click', (e) => {
+  const job = e.target.dataset && e.target.dataset.addcast; if (!job) return;
+  const phases = PORTAL.phases.filter((ph) => String(ph.project_number) === job);
+  PORTAL.castings.push({ project_number: job, casting_number: '', phase_id: phases.length ? phases[0].id : null, description: '' });
+  drawPortal(); const all = $('jobs').querySelectorAll('.job-card[data-job="' + CSS.escape(job) + '"] input.cn'); if (all.length) all[all.length - 1].focus();
+});
+$('addjob').onclick = () => {
+  const num = (prompt('Job number of the pretend job (for example 0999):') || '').trim(); if (!num) return;
+  if (PORTAL.projects.some((p) => String(p.project_number) === num)) { alert('The pretend portal already has job ' + num + '.'); return; }
+  PORTAL.projects.push({ project_number: num, project_name: 'New job ' + num, phases_enabled: false });
+  drawPortal([num]); drawSheet();
+};
+$('reset').onclick = () => start($('month').value);
+$('month').onchange = () => start($('month').value);
+
+async function start(monthId) {
+  try {
+    clearInterval(timer); $('auto').checked = false; $('countdown').textContent = '';
+    $('status').textContent = 'Reading the real sheet and portal (read only)…';
+    const month = MONTHS.find((m) => m.id === monthId) || MONTHS[0];
+    GRID = await loadGrid(month); PORTAL = await loadPortal(GRID);
+    CHANGED = new Set(); ADDED = new Set(); LOGLINES = [];
+    $('log').textContent = 'Nothing yet. Press Preview or Sync now.';
+    drawPortal([]); drawSheet();
+    $('status').textContent = 'Loaded as it is right now. Nothing has been changed yet.';
+  } catch (e) { fail(e); }
+}
+(async () => {
+  try {
+    document.body.classList.add('shownotes');
+    const cfg = await import('../src/config/api-config.js');
+    KEYS = { sheets: cfg.GOOGLE_SHEETS.API_KEY, url: cfg.SUPABASE.URL, anon: cfg.SUPABASE.ANON_KEY };
+    const code = await (await fetch('sync-script.txt', { cache: 'no-store' })).text();
+    (0, eval)(code);                                   // the real script, unchanged
+    if (typeof window.planGrid_ !== 'function') throw new Error('the script did not load');
+    MONTHS = await loadMonths();
+    const now = new Date().toLocaleString('en-US', { month: 'long' });
+    const pick = MONTHS.find((m) => m.tab.toLowerCase().includes(now.toLowerCase())) || MONTHS[0];
+    $('month').innerHTML = MONTHS.map((m) => '<option value="' + esc(m.id) + '"' + (m === pick ? ' selected' : '') + '>' + esc(m.tab.replace(/ Live List$/i, '')) + '</option>').join('');
+    await start(pick.id);
+  } catch (e) { fail(e); }
+})();
+</script>
+</body>
+</html>
