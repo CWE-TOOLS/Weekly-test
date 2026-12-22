@@ -254,8 +254,9 @@ function markNeed(btn, n) {
 async function checkNeed(btn, tries) {
     const seq = ++needSeq;
     const job = hooks.getJob();
+    // the job and its castings arrive a little after the tab is shown: look again for a while
+    if ((!job || !trim(job.number) || !(job.castings || []).length) && tries < 10) { needTimer = setTimeout(() => checkNeed(btn, tries + 1), 2000); return; }
     if (!job || !trim(job.number)) { markNeed(btn, 0); return; }
-    if (!(job.castings || []).length && tries < 3) { needTimer = setTimeout(() => checkNeed(btn, tries + 1), 2500); return; }
     try {
         const files = await loadOptimizers();
         const cur = hooks.getJob();
