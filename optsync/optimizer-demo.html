@@ -59,7 +59,7 @@
 <div class="tabs" id="tabs"></div>
 
 <script type="module">
-import { loadOptimizers, demoChanges, demoReset } from './src/pages/project-portal/optimizer-sync.js?v=20261222-5';
+import { loadOptimizers, demoChanges, demoReset } from './src/pages/project-portal/optimizer-sync.js?v=20261222-6';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let files = [], current = 0, applied = {}, fresh = new Set();

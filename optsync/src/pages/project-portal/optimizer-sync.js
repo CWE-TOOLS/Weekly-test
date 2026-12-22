@@ -39,8 +39,10 @@ const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'))
 const quoteTab = (tab) => "'" + String(tab).replace(/'/g, "''") + "'";
 const idOf = (url) => { const m = String(url || '').match(/\/d\/([A-Za-z0-9_-]+)/); return m ? m[1] : trim(url); };
 
-async function sheetsGet(path) {
+async function sheetsGet(path, tries = 0) {
     const res = await fetch('https://sheets.googleapis.com/v4/spreadsheets/' + path + (path.includes('?') ? '&' : '?') + 'key=' + GOOGLE_SHEETS.API_KEY);
+    // 429 = Google's per-minute allowance, shared with the weekly: wait and ask again, twice at most
+    if (res.status === 429 && tries < 2) { await new Promise((ok) => setTimeout(ok, 3000 * (tries + 1))); return sheetsGet(path, tries + 1); }
     if (!res.ok) throw new Error('Google Sheets answered ' + res.status);
     return res.json();
 }
@@ -53,33 +55,70 @@ const cellOf = (json) => trim((((json && json.values) || [[]])[0] || [])[0]);
  *    named on the Live List but has no Optimizer behind it (user 2026-12-22: "the report can say that a sheet is not
  *    connected yet").
  */
-export async function loadOptimizers() {
+/* Google allows about 60 reads a minute from one place, and the weekly uses the same allowance. So: which Optimizer
+   sits behind which month is asked every 10 minutes (kept in this browser), the name columns every 90 seconds, and
+   the button check and the pop-up share one read. */
+const CHAIN_KEY = 'optSyncChain';
+const CHAIN_MS = 10 * 60 * 1000;
+const GRID_MS = 90 * 1000;
+const BUSY = 'the sheet could not be read just now, try again in a minute';
+let gridRead = null;                // { at, promise }
+
+async function readChain() {
     const weekly = GOOGLE_SHEETS.SPREADSHEET_ID;
+    try {
+        const kept = JSON.parse(localStorage.getItem(CHAIN_KEY) || 'null');
+        if (kept && kept.weekly === weekly && Date.now() - kept.at < CHAIN_MS) return kept;
+    } catch (e) { /* read it again */ }
     const e = await sheetsGet(weekly + '/values/' + encodeURIComponent(quoteTab(GOOGLE_SHEETS.SHEET_NAME) + '!E1:E4'));
-    const tabs = ((e && e.values) || []).map((r) => trim(r[0])).filter(Boolean);
-    const notConnected = [];
-    const loaded = await Promise.all(tabs.map(async (monthTab) => {
+    const tabs = ((e && e.values) || []).map((row) => trim(row[0])).filter(Boolean);
+    const chain = { at: Date.now(), weekly, items: [], off: [] };
+    if (!tabs.length) return chain;
+    const links = await sheetsGet(weekly + '/values:batchGet?' + tabs.map((t) => 'ranges=' + encodeURIComponent(quoteTab(t) + '!F1')).join('&'));
+    let failed = false;
+    const items = await Promise.all(tabs.map(async (monthTab, n) => {
         const label = monthTab.replace(/\s*Live List$/i, '');
-        let id = '', grid = '', g = null;
+        const id = idOf(cellOf(((links && links.valueRanges) || [])[n]));
+        if (!id) { chain.off.push({ label, why: 'no Optimizer link in cell F1 of "' + monthTab + '"' }); return null; }
         try {
-            id = idOf(cellOf(await sheetsGet(weekly + '/values/' + encodeURIComponent(quoteTab(monthTab) + '!F1'))));
-            if (!id) { notConnected.push({ label, why: 'no Optimizer link in cell F1 of "' + monthTab + '"' }); return null; }
-            grid = cellOf(await sheetsGet(id + '/values/' + encodeURIComponent("'Task List'!F2")));
-            if (!grid) { notConnected.push({ label, why: 'its Task List does not name a grid tab (cell F2)' }); return null; }
-            g = await sheetsGet(id + '/values/' + encodeURIComponent(quoteTab(grid) + '!A1:C1300'));
-        } catch (err) {
-            notConnected.push({ label, why: 'the sheet could not be read' });
-            return null;
-        }
-        const rows = ((g && g.values) || []).map((r) => [String(r[0] == null ? '' : r[0]), String(r[1] == null ? '' : r[1]), String(r[2] == null ? '' : r[2])]);
-        const start = Date.parse((rows[2] || [])[2] || '');          // C3 = the first day of the grid
-        return { id, tab: grid, label, rows, start: Number.isNaN(start) ? null : start };
+            const grid = cellOf(await sheetsGet(id + '/values/' + encodeURIComponent("'Task List'!F2")));
+            if (!grid) { chain.off.push({ label, why: 'its Task List does not name a grid tab (cell F2)' }); return null; }
+            return { label, id, grid };
+        } catch (err) { failed = true; chain.off.push({ label, why: BUSY }); return null; }
+    }));
+    chain.items = items.filter(Boolean);
+    if (!failed) { try { localStorage.setItem(CHAIN_KEY, JSON.stringify(chain)); } catch (err) { /* asked again next time */ } }
+    return chain;
+}
+
+async function readGrids() {
+    const chain = await readChain();
+    const off = chain.off.slice();
+    let failed = false;
+    const loaded = await Promise.all(chain.items.map(async (it) => {
+        try {
+            const g = await sheetsGet(it.id + '/values/' + encodeURIComponent(quoteTab(it.grid) + '!A1:C1300'));
+            const rows = ((g && g.values) || []).map((row) => [String(row[0] == null ? '' : row[0]), String(row[1] == null ? '' : row[1]), String(row[2] == null ? '' : row[2])]);
+            const start = Date.parse((rows[2] || [])[2] || '');          // C3 = the first day of the grid
+            return { id: it.id, tab: it.grid, label: it.label, rows, start: Number.isNaN(start) ? null : start };
+        } catch (err) { failed = true; off.push({ label: it.label, why: BUSY }); return null; }
     }));
     const seen = new Set();
     const files = loaded.filter((f) => f && !seen.has(f.id) && seen.add(f.id));
     if (files.every((f) => f.start != null)) files.sort((a, b) => a.start - b.start);
+    return { files, off, failed };
+}
+
+export async function loadOptimizers(fresh) {
+    if (fresh || !gridRead || Date.now() - gridRead.at > GRID_MS) {
+        const mine = gridRead = { at: Date.now(), promise: readGrids() };
+        const drop = () => { if (gridRead === mine) gridRead = null; };       // a failed read is not kept
+        mine.promise.then((res) => { if (res.failed) drop(); }, drop);
+    }
+    const raw = await gridRead.promise;
+    const files = raw.files.map((f) => ({ ...f, rows: f.rows.map((row) => row.slice()) }));
     if (DEMO) demoApply(files);
-    files.notConnected = notConnected;
+    files.notConnected = raw.off;
     return files;
 }
 
@@ -366,6 +405,7 @@ async function runSync() {
     actions().querySelectorAll('button').forEach((b) => { b.disabled = true; });
     try {
         await send(changes);
+        if (!DEMO) gridRead = null;         // the real sheet changed: read it again
     } catch (err) {
         hooks.showToast('Not synced: ' + (err && err.message ? err.message : err), 'error', 6000);
         drawPick();
