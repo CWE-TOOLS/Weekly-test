@@ -136,6 +136,13 @@ function createPrintTaskCard(task, departmentClass) {
     const castingSideHtml = castingSideText(task.castingSide)
         ? `<div class="print-task-casting-side">${escapeHtml(castingSideText(task.castingSide))}</div>`
         : '';
+    // 2026-12-23: named like the weekly card: the casting's folder tab label text, else its phase, else the project
+    // name, with "Cast N" on its own line. A task with no portal casting keeps the schedule text as before.
+    const cardName = String(task.labelName || task.resolvedProjectName || '').trim();
+    const cardCast = String(task.castingNumber || '').trim();
+    const named = !!(cardName && cardCast);
+    const titleHtml = named ? escapeHtml(cardName) : (task.project || 'Unknown Project');
+    const castNumberHtml = named ? `<div class="print-task-cast-number">Cast ${escapeHtml(cardCast)}</div>` : '';
     // The casting's description from the Casting Inventory header (2026-11-06), e.g. "LH Broadway".
     const castingDescHtml = String(task.castingDescription || '').trim()
         ? `<div class="print-task-casting-desc">${escapeHtml(String(task.castingDescription).trim())}</div>`
@@ -182,8 +189,9 @@ function createPrintTaskCard(task, departmentClass) {
 
     card.innerHTML = `
         <div class="print-task-title" style="background-color: ${colors.bg} !important; color: ${colors.text} !important;">
-            ${task.project || 'Unknown Project'}
+            ${titleHtml}
         </div>
+        ${castNumberHtml}
         ${castingDescHtml}
         ${castingSideHtml}
         ${task.department === 'Cast' && layoutConditionText(task) ? `<div class="print-task-layout-cond">${escapeHtml(layoutConditionText(task))}</div>` : ''}

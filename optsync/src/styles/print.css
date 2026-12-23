@@ -337,6 +337,15 @@ li:last-child {
         background: #fee2e2 !important;
     }
 
+    /* "Cast N" under the title (2026-12-23: the title is the label name, the cast number has its own line). */
+    .print-task-cast-number {
+        font-size: 0.95em !important;
+        font-weight: 700 !important;
+        text-align: center;
+        margin-bottom: 0.1em;
+        color: #111 !important;
+    }
+
     /* The casting's description (Casting Inventory header), just under the title (2026-11-06). */
     .print-task-casting-desc {
         font-size: 0.95em !important;

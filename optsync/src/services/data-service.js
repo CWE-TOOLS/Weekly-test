@@ -46,6 +46,7 @@ import { setAllTasks, getAllTasks } from '../core/state.js';
 import { logger } from '../utils/logger.js';
 import { normalizeProjectName, taskDescCastingKey, taskDescNameKey } from '../utils/ui-utils.js';
 import { debug } from '../utils/debug.js';
+import { loadPhaseNames, loadTabLabels, pickLabelName, labelNamesAreLocal } from './label-name-service.js';   // 2026-12-23: a NEW file, see its header
 import { memoRead, forgetAllReads } from '../utils/db-read-memo.js';   // 2026-12-21: the weekly re-reads a table only after a save to it was announced
 
 /**
@@ -493,11 +494,13 @@ export async function enrichTasksWithPieces(tasks) {
         const idByKey = new Map();
         const sideById = new Map();   // the casting's own Side A/B (project_castings.casting_side)
         const descById = new Map();   // the casting's description from the Casting Inventory header (2026-11-06)
+        const phaseIdById = new Map();   // the casting's phase (2026-12-23: the card is named like the folder tab label)
         for (const c of castings) {
             const key = `${String(c.project_number || '').trim()}|${String(c.casting_number || '').trim()}`;
             if (c.id) idByKey.set(key, c.id);
             if (c.id && ['A', 'B', 'AB'].includes(c.casting_side)) sideById.set(c.id, c.casting_side);
             if (c.id && String(c.description || '').trim()) descById.set(c.id, String(c.description).trim());
+            if (c.id && c.phase_id) phaseIdById.set(c.id, c.phase_id);
         }
 
         // Only fetch inventory for castings actually referenced by a task in view.
@@ -514,13 +517,17 @@ export async function enrichTasksWithPieces(tasks) {
         // batchRulesByProject (2026-11-25): jobs with their own batching rules (portal: Batch Tickets, Job Batching)
         // weekBatch (2026-12-10): what the weekly printed for the shop, and which castings' batching changed since
         const idKey = [...referencedIds].sort();
-        const [inventoryByCasting, ticketsByCasting, colorLogsByProject, batchRulesByProject, milestones, weekBatch] = await Promise.all([
+        // phaseNames + tabLabels (2026-12-23): the card's top line follows the folder tab label: the text typed for the
+        // casting, else its phase name, else the project name. A failed read leaves the project name on the cards.
+        const [inventoryByCasting, ticketsByCasting, colorLogsByProject, batchRulesByProject, milestones, weekBatch, phaseNames, tabLabels] = await Promise.all([
             memoRead('inventory', ['casting_inventory'], idKey, () => loadAllInventoryForProject([...referencedIds])),
             memoRead('batchTickets', ['batch_tickets'], idKey, () => loadBatchTicketsForCastings([...referencedIds])),
             memoRead('colorLogs', ['color_logs'], pnKey, () => loadColorLogsForProjects(projectNumbers)),
             memoRead('batchRules', ['plant_schedule_settings'], pnKey, () => loadBatchRulesMap(projectNumbers)).catch(err => { logger.error('[data-service] batch rules load failed (non-fatal):', err); return new Map(); }),
             memoRead('milestones', ['casting_milestones'], pnKey, () => loadMilestonesForProjects(projectNumbers)).catch(err => { logger.error('[data-service] milestones load failed (non-fatal):', err); return { byCasting: new Map(), touched: new Set() }; }),
-            memoRead('weekBatch', ['plant_schedule_settings'], idKey, () => loadWeekBatch([...referencedIds])).catch(err => { logger.error('[data-service] week batch records load failed (non-fatal):', err); return { printed: new Map(), need: new Map() }; })
+            memoRead('weekBatch', ['plant_schedule_settings'], idKey, () => loadWeekBatch([...referencedIds])).catch(err => { logger.error('[data-service] week batch records load failed (non-fatal):', err); return { printed: new Map(), need: new Map() }; }),
+            (phaseIdById.size ? memoRead('phaseNames', ['project_phases'], pnKey, () => loadPhaseNames(projectNumbers)) : Promise.resolve(new Map())).catch(err => { logger.error('[data-service] phase names load failed (non-fatal):', err); return new Map(); }),
+            (labelNamesAreLocal() ? loadTabLabels() : memoRead('tabLabels', ['plant_schedule_settings'], null, () => loadTabLabels())).catch(err => { logger.error('[data-service] folder tab label texts load failed (non-fatal):', err); return { read: false, rows: new Map() }; })
         ]);
         // Per-casting inventory summary (2026-10-21): the portal's title-block line
         // "N types · pcs · cu ft · ff sq ft" plus the pieces per type (qty + extras), in inventory order.
@@ -727,6 +734,10 @@ export async function enrichTasksWithPieces(tasks) {
             t.castingInPortal = !!id;   // false = no casting with this job + cast number in the portal (name mismatch, or not entered yet)
             if (id) t.castingId = id;
             if (id && descById.has(id)) t.castingDescription = descById.get(id);   // shows on the card and the prints
+            // The name on the card and the prints, in place of the project name: the casting's own folder tab label text,
+            // else its phase name. '' = the project name stays (task.resolvedProjectName).
+            const labelName = id ? pickLabelName(tabLabels?.rows?.get(id), phaseNames?.get(phaseIdById.get(id))) : '';
+            if (labelName) t.labelName = labelName; else delete t.labelName;
             // The casting's Side A/B lives on the casting itself (portal + weekly keep it in sync); it wins over the old per-day value.
             if (id && sideById.has(id) && (t.department === 'Cast' || t.department === 'Demold')) t.castingSide = sideById.get(id);
             // Special layout condition (Casting Layout milestone note) shows on the Cast cards.

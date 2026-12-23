@@ -271,7 +271,7 @@ function executePrint(printContent, printType = 'week', orientation = null) {
  * project number resolved to a portal project, otherwise the raw sheet / scheduler text (2026-11-06).
  */
 function taskDisplayName(task) {
-    const name = String(task.resolvedProjectName || '').trim();
+    const name = String(task.labelName || task.resolvedProjectName || '').trim();   // 2026-12-23: like the card
     if (!name) return task.project;
     const cast = String(task.castingNumber || '').trim();
     return cast ? `${name} · Cast ${cast}` : name;

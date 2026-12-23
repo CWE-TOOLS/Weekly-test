@@ -66,7 +66,8 @@ export function createTaskCard(task, rowClass, isEditingUnlocked) {
     // the task's project number resolved to one. Cast # renders on its own line.
     const titleDiv = document.createElement('div');
     titleDiv.className = 'task-title';
-    titleDiv.textContent = task.resolvedProjectName || task.project;
+    // 2026-12-23: named like the folder tab label: the casting's own label text, else its phase, else the project name.
+    titleDiv.textContent = task.labelName || task.resolvedProjectName || task.project;
     card.appendChild(titleDiv);
 
     if (task.resolvedProjectName && task.castingNumber) {

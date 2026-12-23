@@ -59,7 +59,10 @@ export function performSearch(query) {
     const needle = squash(trimmedQuery);
     Object.entries(summaries).forEach(([projectName, summary]) => {
         const card = cardNameOf(summary.tasks);
-        const haystack = squash(`${card.full} ${card.description} | ${projectName}`);
+        // 2026-12-23: a card can be titled by its folder tab label text or its phase, so the project name and the job
+        // number are searched too ("fairfield" still finds a card titled "East").
+        const jobNumber = String((summary.tasks || []).find(t => String(t.projectNumber || '').trim())?.projectNumber || '').trim();
+        const haystack = squash(`${card.full} ${card.description} | ${projectName} | ${card.project || ''} | ${jobNumber}`);
         if (haystack.includes(needle)) {
             matches.push({
                 project: projectName,
@@ -92,6 +95,13 @@ export function performSearch(query) {
                 castDiv.className = 'search-result-cast';
                 castDiv.textContent = `Cast ${match.card.cast}` + (match.card.description ? ` \u00b7 ${match.card.description}` : '');
                 item.appendChild(castDiv);
+            }
+            if (match.card.project && squash(match.card.project) !== squash(match.card.name)) {
+                const projDiv = document.createElement('div');
+                projDiv.className = 'search-result-sheet';
+                projDiv.textContent = match.card.project;
+                projDiv.title = 'The project this card belongs to';
+                item.appendChild(projDiv);
             }
             if (sameName.get(match.card.full) > 1 && squash(match.project) !== squash(match.card.full)) {
                 const sheetDiv = document.createElement('div');

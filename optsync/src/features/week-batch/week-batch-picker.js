@@ -65,7 +65,7 @@ export function weekLines() {
     const lines = [];
     for (const [k, list] of byCasting) {
         list.sort((a, b) => a.iso.localeCompare(b.iso));
-        const name = list[0].t.resolvedProjectName || list[0].t.project || '';
+        const name = list[0].t.labelName || list[0].t.resolvedProjectName || list[0].t.project || '';   // 2026-12-23: like the card
         const split = list.some(c => c.t.castSplitDay > 0);
         if (split) {
             for (const c of list) {

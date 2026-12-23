@@ -64,13 +64,13 @@ export async function loadCastingsForProjects(projectNumbers) {
     try {
         let { data, error } = await client
             .from(CASTINGS_TABLE)
-            .select('id, project_number, casting_number, casting_side, description')
+            .select('id, project_number, casting_number, casting_side, description, phase_id')   // phase_id: the weekly names a card by its phase (2026-12-23)
             .in('project_number', projectNumbers);
         if (error && /casting_side/.test(String(error.message || ''))) {
             // migration/casting-side.sql not run yet: read without the column
             ({ data, error } = await client
                 .from(CASTINGS_TABLE)
-                .select('id, project_number, casting_number, description')
+                .select('id, project_number, casting_number, description, phase_id')
                 .in('project_number', projectNumbers));
         }
 
