@@ -74,6 +74,13 @@
     var prefer = '';
     try { var h = new Headers((init && init.headers) || (input && input.headers) || {}); prefer = h.get('Prefer') || ''; } catch (e) {}
     var wantsRows = /return=representation/i.test(prefer);
+    if (wantsRows && /\/rest\/v1\/projects(\?|$)/i.test(url)) {
+      try {
+        var sentRow = JSON.parse(bodyText); if (Array.isArray(sentRow)) sentRow = sentRow[0];
+        var wantsOne = /vnd\.pgrst\.object/i.test(String((h && h.get('Accept')) || ''));
+        if (sentRow) return Promise.resolve(new Response(JSON.stringify(wantsOne ? sentRow : [sentRow]), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      } catch (e) {}
+    }
     return Promise.resolve(new Response(wantsRows ? '[]' : null, {
       status: wantsRows ? 200 : 204, headers: { 'Content-Type': 'application/json' } }));
   };
