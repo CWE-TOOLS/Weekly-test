@@ -27,7 +27,7 @@ import {
   getWeeksWithProjects,
   toggleWeekCollapsed,
   loadCollapsedWeeksPreference
-} from './releasability-state.js?v=20261222-2';
+} from './releasability-state.js?v=20261223-1';
 import {
   TRACKING_ITEMS,
   TRACKING_ITEM_LABELS,
@@ -36,7 +36,8 @@ import {
   STATUS,
   STATUS_DISPLAY
 } from '../../config/releasability-config.js?v=20261222-2';
-import { renderReleasabilityGrid, getUniqueDepartments, setProjectActions, groupProjectsByWeek, getWeekRange, setMilestoneLookup, toggleColumnFold, WEEKS_AHEAD_TARGET, weeksAheadOfNow } from './releasability-grid.js?v=20261222-2';
+import { renderReleasabilityGrid, getUniqueDepartments, setProjectActions, groupProjectsByWeek, getWeekRange, setMilestoneLookup, toggleColumnFold, WEEKS_AHEAD_TARGET, weeksAheadOfNow } from './releasability-grid.js?v=20261223-1';
+import { boardRowName, boardRowPhase } from '../../utils/board-row-name.js';   // 2026-12-23: rows named like the folder tab label
 import { loadAllMilestones, saveMilestone } from '../../services/milestones-service.js';
 
 /** Pull the portal's milestone rows and index them by casting for the grid (AUTO columns). */
@@ -76,7 +77,7 @@ import {
   deleteManualWeek,
   updateManualWeekPositions,
   updateManualWeekName
-} from '../../services/releasability-data-service.js?v=20261222-2';
+} from '../../services/releasability-data-service.js?v=20261223-1';
 import { loadProject } from '../../services/projects-service.js';
 import { loadPhasesForProject } from '../../services/phases-service.js';
 import {
@@ -936,7 +937,7 @@ function executePrintFolderBoard(projects, projectsByWeek, selectedWeeks, getWee
     if (weekProjects.length === 0) return;
 
     const rows = weekProjects.map(p => {
-      const name = esc(p.displayName || p.project || '');
+      const name = esc(boardRowName(p));
       const start = esc(fmtStart(p.actualStartDate));
       // Fixed-width marker slot keeps every title left-aligned, whether it's a star or a rectangle.
       const hasGreenSticker = !!(p.trackingStatus && p.trackingStatus['Green Sticker'] === STATUS.COMPLETE);
@@ -945,7 +946,7 @@ function executePrintFolderBoard(projects, projectsByWeek, selectedWeeks, getWee
       const castNum = p.castingNumber == null ? '' : String(p.castingNumber).trim();
       const castTag = castNum ? `<span class="fb-cast">Cast #${esc(castNum)}</span>` : '';
       // Phase beside the cast, like the board's orange bubble (2026-11-12)
-      const phaseTag = castNum && p.phaseName ? `<span class="fb-phase">${esc(p.phaseName)}</span>` : '';
+      const phaseTag = castNum && boardRowPhase(p) ? `<span class="fb-phase">${esc(boardRowPhase(p))}</span>` : '';
       return `<tr><td class="fb-name"><span class="fb-marker">${inner}</span>${name}${phaseTag}${castTag}</td><td class="fb-start">${start}</td></tr>`;
     }).join('');
 
@@ -1031,11 +1032,11 @@ function executePrint(projects, projectsByWeek, selectedWeeks, getWeekLabel) {
       // The row reads like the board's row: job number, the portal's job name, phase + CAST + cast number (2026-12-22: CAST belongs to the number)
       // (it used to print the Optimizer sheet's own row name, which the board only shows on hover) 2026-11-12
       const num = p.projectNumber ? esc(p.projectNumber) : '';
-      const name = esc(p.displayName || p.project || '');
+      const name = esc(boardRowName(p));
       const castNum = p.castingNumber == null ? '' : String(p.castingNumber).trim();
       const sample = p.autoComplete === 'sample' ? '<span class="pn-sample">SAMPLE</span>' : '';
       const cast = castNum
-        ? `<span class="pn-cast">${p.phaseName ? `<span class="pn-phase">${esc(p.phaseName)}</span> ` : ''}CAST <b>#${esc(castNum)}</b></span>`
+        ? `<span class="pn-cast">${boardRowPhase(p) ? `<span class="pn-phase">${esc(boardRowPhase(p))}</span> ` : ''}CAST <b>#${esc(castNum)}</b></span>`
         : '';
       tableRows += `<tr><td class="project-name"><span class="pn-num">${num}</span><span class="pn-name">${name}</span>${sample}${cast}</td><td class="start-date">${startDate}</td></tr>`;
     });

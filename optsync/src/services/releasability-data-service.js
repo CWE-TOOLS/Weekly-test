@@ -18,6 +18,7 @@ import { parseDate, getMonday, getLocalDateString } from '../utils/date-utils.js
 import { DEFAULT_TRACKING_STATUS, PROJECT_SOURCE, STATUS } from '../config/releasability-config.js?v=20261222-2';
 import { normalizeProjectName } from '../utils/ui-utils.js';
 import { loadAllProjects } from './projects-service.js';
+import { loadTabLabels, pickLabelName } from './label-name-service.js';   // 2026-12-23: rows named like the folder tab label
 
 // Supabase tables for releasability tracking
 const RELEASABILITY_TABLE = 'releasability_tracking';
@@ -1019,12 +1020,16 @@ export async function loadAllReleasabilityData(forceRefresh = false) {
     // outage degrades to the Sheet name, never an error. loadPortalPhaseData()
     // throws instead — phases are part of casting identity, so guessing is
     // worse than failing the load.
-    const [sheetsProjects, trackingStatuses, portalProjects, phaseData] = await Promise.all([
+    const [sheetsProjects, trackingStatuses, portalProjects, phaseData, tabLabels] = await Promise.all([
       loadProjectsFromSheets(forceRefresh),
       loadTrackingStatuses(),
       loadAllProjects(),
-      loadPortalPhaseData()
+      loadPortalPhaseData(),
+      // 2026-12-23: the text typed in a casting's "Folder tab label" box. Display only; a read that fails leaves the project name.
+      loadTabLabels().catch(err => { logger.warn('Folder tab label texts not read, the board shows the project names', err); return null; })
     ]);
+    const labelNameOf = (projectNumber, castingNumber, phaseId, phaseName) =>
+      pickLabelName(tabLabels && tabLabels.rows ? tabLabels.rows.get(resolvePortalCastingId(phaseData, projectNumber, castingNumber, phaseId)) : '', phaseName || '');
 
     // Map project number → authoritative portal name for display lookups. The
     // portal `projects` table is the source of truth for names; the Google Sheet
@@ -1155,6 +1160,7 @@ export async function loadAllReleasabilityData(forceRefresh = false) {
         castingId: resolvePortalCastingId(phaseData, project.projectNumber, project.castingNumber, phaseId),
         phaseId,
         phaseName: phase ? phase.phaseName : null,
+        labelName: labelNameOf(project.projectNumber, project.castingNumber, phaseId, phase ? phase.phaseName : ''),
         weekMonday: project.weekMonday,
         actualStartDate: project.actualStartDate,
         department: project.department,
@@ -1199,6 +1205,7 @@ export async function loadAllReleasabilityData(forceRefresh = false) {
           castingNumber: record.castingNumber || null,
           phaseId: recordPhaseId,
           phaseName: recordPhase ? recordPhase.name : null,
+          labelName: labelNameOf(record.projectNumber, record.castingNumber, recordPhaseId, recordPhase ? recordPhase.name : ''),
           weekMonday: record.weekMonday,
           actualStartDate: record.weekMonday, // Manual projects use weekMonday as start date
           department: record.department,

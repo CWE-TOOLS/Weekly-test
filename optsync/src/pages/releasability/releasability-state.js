@@ -186,6 +186,7 @@ export function getFilteredProjects() {
     const query = _searchQuery.toLowerCase();
     filtered = filtered.filter(p =>
       fuzzyMatch((p.displayName || '').toLowerCase(), query) ||
+      fuzzyMatch((p.labelName || '').toLowerCase(), query) ||   // the name on the row when it is a label text or a phase
       fuzzyMatch((p.project || '').toLowerCase(), query) ||
       fuzzyMatch(String(p.projectNumber || '').toLowerCase(), query) ||
       fuzzyMatch(String(p.castingNumber || '').toLowerCase(), query)

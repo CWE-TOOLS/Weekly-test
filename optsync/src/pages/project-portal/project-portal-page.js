@@ -135,7 +135,7 @@ import { LAYOUT_FORMS_PREFIX, normLayoutForms, layoutFormsStore, baseIgnored, ba
 import { attachLayoutDrag } from './casting-layout-drag.js?v=20261210-11';
 import { LAYOUT_DAYS_PREFIX, normLayoutDays, resolveLayoutDays, layoutDayRows, layoutDaysEmpty, layoutDaysCanon, castDayDates, layoutDayOf, layoutDaysSplit, layoutDaySide, placeKeys, inventoryPieceRows, inventoryRowsOfDay, batchDaysStamp, batchDaysPrinted, batchDaysNote, batchDaysChanged } from '../../utils/layout-days.js?v=20261203-1';
 import { REPAIR_KIT_PREFIX, REPAIR_KIT_LABEL, normRepairKit, repairKitStates, repairKitAfterClick, repairKitAfterPrint, repairKitToStore } from '../../utils/repair-kit.js?v=20261125-7';
-import { activateJigListTab, jigImportSignature, jigStoredSignature } from './jig-list.js?v=20261221-5';
+import { activateJigListTab, jigImportSignature, jigStoredSignature } from './jig-list.js?v=20261223-1';
 import { CI_DEPENDENT, MS, CI_STATE, milestonesApply, AUTO_MILESTONES, PORTAL_MANUAL_MILESTONES, APPROVALS_TAB_ITEMS } from '../../config/milestones-config.js?v=20261222-2';
 import { SLUMP_TARGET_DEFAULTS, FINAL_BACKUP_PIG_REDUCTION_PCT, parsePigReduction, BT_IMPORT_META, btOverrides, btImportStamp, btStampDate, additiveAmount, batchTotalsRows, renderBatchTotals, clampSlumpTarget, formatSlumpLabel, renderSlumpGraphic, renderBatchTicketCard, BATCH_PRINT_CSS, leftOverTicket } from '../../services/batch-ticket-render.js?v=20261125-1';
 import { finishingProductsHtml, faceSqFtOfInventory, loadFinishingDefs, initFinishingEditor } from '../../services/finishing-products.js?v=20261207-2';   // moved out 2026-10-30 so the weekly's week print shares the ticket code
@@ -752,6 +752,7 @@ function activateJigListTabWithCtx() {
     activateJigListTab({
         projectNumber: currentProjectNumber,
         projectName: document.getElementById('pp-f-project_name')?.value || '',
+        nameOf: (casting) => castJobName(casting),   // 2026-12-23: printed pages are named like the folder tab label
         castings: getCastingsForActivePhase()
     });
 }

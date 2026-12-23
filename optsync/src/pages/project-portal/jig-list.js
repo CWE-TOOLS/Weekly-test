@@ -77,6 +77,7 @@ let currentGroup = null;         // null = All
 let measDiv = null;              // hidden measuring div for list pagination
 let currentProjectNumber = null;
 let currentProjectName = '';
+let currentNameOf = null;   // 2026-12-23: (casting) -> the name its folder tab label carries (given by the portal page)
 let currentCastings = [];        // phase-scoped, sort-ordered castings from the portal
 let currentCastingId = null;     // active casting (owner of S)
 let stateByCasting = new Map();  // castingId -> state object (loaded + seeded)
@@ -120,6 +121,7 @@ export async function activateJigListTab(project) {
   const prevCastingId = (projectNumber === currentProjectNumber) ? currentCastingId : null;
   currentProjectNumber = projectNumber;
   currentProjectName = projectName;
+  currentNameOf = project && typeof project.nameOf === 'function' ? project.nameOf : null;
   currentCastings = castings;
   currentCastingId = null;
   S = null;
@@ -632,9 +634,18 @@ function depthLabelOf(dp){
 function projTitle(){
   const c = activeCasting();
   const num = c ? String(c.casting_number || '').trim() : '';
-  if (!num) return S.project;
+  const job = [currentProjectNumber, printJobName()].filter(Boolean).join(' ');   // 2026-12-23: with the job number
+  if (!num) return job;
   const label = /^cast/i.test(num) ? num : ('Casting ' + num);
-  return S.project + ' — ' + label;
+  return job + ' — ' + label;
+}
+/** The job name on printed pages (2026-12-23), like the folder tab label of the casting on screen: its own label
+ *  text, else its phase, else the project name. Display only: S.project stays the bare project name in the saved state. */
+function printJobName(){
+  const c = activeCasting();
+  let name = '';
+  try { name = c && currentNameOf ? String(currentNameOf(c) || '').trim() : ''; } catch (e) { name = ''; }
+  return name || S.project || '';
 }
 /* Retained from the source tool for parity — the source defines it but
    renderOutput() never calls it (output starts straight at the jig list). */
@@ -2009,7 +2020,7 @@ function cutTitle(kind){
   const cst = activeCasting();
   const num = cst ? String(cst.casting_number || '').trim() : '';
   const cast = num ? ' — ' + (/^cast/i.test(num) ? num : 'CAST ' + num) : '';
-  const job = ((currentProjectNumber ? currentProjectNumber + ' ' : '') + (S.project || '')).trim();
+  const job = ((currentProjectNumber ? currentProjectNumber + ' ' : '') + printJobName()).trim();
   return `${job} — ${kind}${cast}${currentGroup ? ' — ' + currentGroup : ''}`.toUpperCase();
 }
 function cutPageHead(kind, color, strap, right, strapHl, kindEs, strapEs){

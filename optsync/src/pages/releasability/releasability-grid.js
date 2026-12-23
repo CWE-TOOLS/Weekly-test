@@ -9,7 +9,8 @@
 
 import { getMonday, getWeekMonth, getWeekOfMonth } from '../../utils/date-utils.js';
 import { TRACKING_ITEMS, TRACKING_ITEM_LABELS, TRACKING_ITEM_ABBREVIATIONS, STATUS, STATUS_DISPLAY, FOLDABLE_ITEMS, FOLD_TOGETHER, defaultStatusOf } from '../../config/releasability-config.js?v=20261222-2';
-import { isWeekCollapsed } from './releasability-state.js?v=20261222-2';
+import { isWeekCollapsed } from './releasability-state.js?v=20261223-1';
+import { boardRowName, boardRowPhase } from '../../utils/board-row-name.js';   // 2026-12-23: rows named like the folder tab label
 import { AUTO_MILESTONES, NEVER_CLICKED_MILESTONES, PORTAL_MANUAL_MILESTONES, BOARD_TAG_OVERRIDE, MS_TO_BOARD, milestonesApply, MILESTONE_HOW } from '../../config/milestones-config.js?v=20261222-2';
 
 // Portal-driven milestones (2026-10-15): "<project#>#<CAST#>" and "<project#>#<CAST#>@<phaseId>" -> Map(milestone -> row)
@@ -574,13 +575,13 @@ function createProjectNameCell(project) {
   // Project name — prefer the authoritative portal name (looked up by project#),
   // falling back to the Google Sheet name. Surface the Sheet name in the tooltip
   // when it differs, so name mismatches stay visible.
-  const displayName = project.displayName || project.project;
+  // 2026-12-23: named like the folder tab label of the casting: its own label text, else its phase, else the project name.
+  const portalName = project.displayName || project.project;
+  const displayName = boardRowName(project);
   const nameSpan = document.createElement('span');
   nameSpan.className = 'project-name';
   nameSpan.textContent = displayName;
-  nameSpan.title = (displayName === project.project)
-    ? displayName
-    : `${displayName}\n(sheet: ${project.project})`;
+  nameSpan.title = [displayName, displayName !== portalName ? `(project: ${portalName})` : '', portalName !== project.project ? `(sheet: ${project.project})` : ''].filter(Boolean).join('\n');
   cell.appendChild(nameSpan);
 
   // Samples are checked off by themselves: say so next to the name, so an all-green row explains itself.
@@ -601,11 +602,12 @@ function createProjectNameCell(project) {
     // The phase name is what says which folder this is (2026-12-22): it is never cut short. On a row with a phase
     // the PROJECT name gives way instead (.has-phase in releasability.css), and "Cast" stands in front of the cast
     // number, not in front of the phase (it used to read "CAST <phase> #4").
-    if (project.phaseName) {
+    const phaseTag = boardRowPhase(project);   // not when the row's name already is the phase
+    if (phaseTag) {
       const phaseBadge = document.createElement('span');
       phaseBadge.className = 'phase-badge';
-      phaseBadge.textContent = project.phaseName;
-      phaseBadge.title = `Phase: ${project.phaseName}`;
+      phaseBadge.textContent = phaseTag;
+      phaseBadge.title = `Phase: ${phaseTag}`;
       castWrap.appendChild(phaseBadge);
       cell.classList.add('has-phase');
     }
