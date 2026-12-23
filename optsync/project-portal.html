@@ -97,7 +97,7 @@
     <link rel="stylesheet" href="src/styles/variables.css">
     <link rel="stylesheet" href="src/styles/base.css">
     <link rel="stylesheet" href="src/styles/buttons.css">
-    <link rel="stylesheet" href="src/styles/project-portal.css?v=20261223-1">
+    <link rel="stylesheet" href="src/styles/project-portal.css?v=20261223-2">
 
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
 </head>
@@ -395,7 +395,10 @@
                 <div class="pp-grid-2col">
                     <div class="pp-field">
                         <label>Project Name:</label>
-                        <input type="text" id="pp-f-project_name" name="project_name" />
+                        <div class="pp-name-long-wrap">
+                            <input type="text" id="pp-f-project_name" name="project_name" />
+                            <span id="pp-project-name-long" class="pp-phase-long-tag" hidden title="With the cast number this name is wider than the folder tab label, so the printer cuts the end off. Type a shorter name in the Folder tab label box of the casting (Casting Inventory), or shorten the project name.">too long for the label</span>
+                        </div>
                     </div>
                     <div class="pp-field">
                         <label>Kickoff Date:</label>
@@ -1427,7 +1430,7 @@
         <div id="pp-toast" class="pp-toast" hidden></div>
     </div>
 
-    <script type="module" src="src/pages/project-portal/project-portal-page.js?v=20261223-1"></script>
+    <script type="module" src="src/pages/project-portal/project-portal-page.js?v=20261223-2"></script>
     <script type="module" src="src/utils/auto-update.js?v=20261023-1"></script>
 </body>
 </html>

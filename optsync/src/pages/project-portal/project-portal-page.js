@@ -887,6 +887,7 @@ function setActiveTab(tab) {
     const optSyncBtn = document.getElementById('pp-opt-sync-btn');
     if (optSyncBtn) optSyncBtn.hidden = (tab !== 'info') || !optimizerSyncAvailable();
     if (optSyncBtn && !optSyncBtn.hidden) refreshOptimizerSyncButton();   // red breathing border while a cast needs syncing
+    if (tab === 'info') projectNameLongMark();
     // Print FINAL Cover (QC sticker cover; was "Print Shop Folder Cover") — Info tab only.
     const printShopFolderBtn = document.getElementById('pp-print-shop-folder-btn');
     if (printShopFolderBtn) printShopFolderBtn.hidden = (tab !== 'info');
@@ -1292,6 +1293,7 @@ async function loadAndRenderCastings() {
         currentCastings = [];
     }
     await loadCastLabels();      // the folder tab label text typed per casting (shown on each card)
+    projectNameLongMark();       // "too long for the label" beside the Project Name box follows the castings
     // Components are needed alongside inventory so the Import Remakes button
     // can detect rejected panels from other castings on first paint. Without
     // this load, countImportableRemakes reads an empty map and shows (0) until
@@ -13813,6 +13815,7 @@ function wireEvents() {
         tabLabelSoon();
     });
     document.getElementById('pp-f-project_name')?.addEventListener('focusout', () => tabLabelSoon());
+    document.getElementById('pp-f-project_name')?.addEventListener('input', () => projectNameLongMark());
 
     // Shipping: per-crate event delegation (clicks)
     const shipList = document.getElementById('pp-ship-list');
@@ -16784,6 +16787,7 @@ function handlePhaseSwitch(phaseId) {
 }
 
 function renderPhasesSection() {
+    projectNameLongMark();       // phases on or off changes which castings print the project name
     const disabledState = document.getElementById('pp-phases-disabled-state');
     const enabledState = document.getElementById('pp-phases-enabled-state');
     const enableBtn = document.getElementById('pp-phases-enable-btn');
@@ -18895,7 +18899,26 @@ function castLabelTooLong(casting, text) {
     const top = cleanCastLabel(text);
     return !!top && tabLabelHeadTooLong({ top, cast: formatStickerCasting(casting?.casting_number) });
 }
+/** True when the project name, with the widest cast name after it, does not fit on the top line of the folder tab
+ *  label (user 2026-12-23: "add the too long for the label warning for the project name"). Only castings that print
+ *  the project name count: no text of their own in the Folder tab label box and no phase name. A job without phases
+ *  that has no castings yet is measured with "Cast#10". */
+function projectNameTooLong(name) {
+    const top = String(name || '').trim().replace(/\s*\n\s*/g, ' ');
+    if (!top) return false;
+    const phaseOf = c => currentPhasesEnabled ? String(currentPhases.find(p => p.id === c.phase_id)?.phase_name || '').trim() : '';
+    const casts = (currentCastings || []).filter(c => !castLabelOf(c) && !phaseOf(c)).map(c => formatStickerCasting(c.casting_number));
+    if (!casts.length && !currentPhasesEnabled) casts.push('Cast#10');
+    return casts.some(cast => tabLabelHeadTooLong({ top, cast }));
+}
+/** Shows or hides the amber tag beside the Project Name box (Project Info tab). */
+function projectNameLongMark() {
+    const tag = document.getElementById('pp-project-name-long');
+    if (!tag) return;
+    try { tag.hidden = !projectNameTooLong(document.getElementById('pp-f-project_name')?.value); } catch { tag.hidden = true; }   // never in the way of the page
+}
 function castLabelMark(input) {
+    projectNameLongMark();       // a casting with its own text no longer prints the project name
     const card = input.closest('.pp-cast-card[data-casting-id]');
     const c = currentCastings.find(x => x.id === card?.getAttribute('data-casting-id'));
     const tag = card?.querySelector('.pp-cast-label-long');
