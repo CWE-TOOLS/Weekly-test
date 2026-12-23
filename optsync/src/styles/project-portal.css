@@ -7587,7 +7587,9 @@ body.pp-clay-zoom-open .pp-ms-float { display: none !important; }
 
 /* ---- Folder tab label typed per casting (Casting Inventory card, above the description) ---- */
 .pp-cast-label-row { display: flex; align-items: center; gap: 6px; }
-.pp-cast-label-cap { flex: 0 0 auto; font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #94a3b8; padding-left: 6px; white-space: nowrap; }
+/* 2026-12-23: both boxes carry a caption, same width so the boxes start on one line */
+.pp-cast-label-row > .pp-cast-card-desc-input { flex: 1 1 auto; min-width: 0; }
+.pp-cast-label-cap { flex: 0 0 auto; min-width: 112px; font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #94a3b8; padding-left: 6px; white-space: nowrap; }
 .pp-cast-card-desc-input.pp-cast-label-input { flex: 1 1 auto; min-width: 0; font-weight: 700; color: #0f172a; }
 .pp-cast-card-desc-input.pp-cast-label-input::placeholder { font-weight: 400; color: #94a3b8; }
 .pp-os-own { font-style: normal; font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #1d4ed8; background: #dbeafe; border-radius: 999px; padding: 0 7px; margin-left: 6px; vertical-align: middle; }

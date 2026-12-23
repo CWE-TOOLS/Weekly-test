@@ -1581,7 +1581,10 @@ function renderCastingCard(c) {
                         <input type="text" class="pp-cast-card-desc-input pp-cast-label-input" data-field="tab_label" maxlength="60" value="${escapeAttr(castLabelOf(c))}" placeholder="${escapeAttr('(empty = ' + castLabelDefault(c) + ')')}" />
                         <span class="pp-phase-long-tag pp-cast-label-long" title="With the cast number this text is wider than the folder tab label, so the printer cuts the end off. Shorten it."${castLabelTooLong(c, castLabelOf(c)) ? '' : ' hidden'}>too long for the label</span>
                     </div>
-                    <input type="text" class="pp-cast-card-desc-input" data-field="description" value="${escapeAttr(c.description || '')}" placeholder="(no description)" />
+                    <div class="pp-cast-label-row" title="Cast description. A note about this casting. It does not change the name on the labels or in the Optimizer.">
+                        <span class="pp-cast-label-cap">Cast description</span>
+                        <input type="text" class="pp-cast-card-desc-input" data-field="description" value="${escapeAttr(c.description || '')}" placeholder="(no description)" />
+                    </div>
                 </div>
                 <button class="pp-row-btn pp-row-btn-delete" data-action="delete" type="button" aria-label="Delete casting" title="Delete casting">&times;</button>
               </div>
