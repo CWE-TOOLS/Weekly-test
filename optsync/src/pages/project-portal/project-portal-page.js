@@ -158,7 +158,7 @@ import { initSubmittalTracker, loadAndRenderSubmittals, flushSubmittalSaves, sub
 import { pieceWeight, logFor, fmtLb, fmtLbTotal, weightTip } from '../../utils/approx-weight.js?v=20261214-1';
 import { initTypeMaster, typeMasterCuFt, loadTypeMaster, renderTypeMaster, refreshTypeMasterStatus, typeMasterActive, typeCellHtml, typeMasterOverCheck, typeMasterPasteCheck, typeMasterMissing, typeMasterEntries, typeMasterFillButtonHtml, typeMasterFill, typeMasterKey, typeMasterNewerPillHtml, loadTypeMasterBases, typeMasterTakeFusion, TM_NEW } from './type-master.js?v=20261216-1';
 import { initInventorySearch, renderInventorySearch } from './inventory-search.js?v=20261116-1';
-import { initOptimizerSync, openOptimizerSync, optimizerSyncAvailable, refreshOptimizerSyncButton } from './optimizer-sync.js?v=20261222-7';
+import { initOptimizerSync, openOptimizerSync, optimizerSyncAvailable, refreshOptimizerSyncButton } from './optimizer-sync.js?v=20261223-1';
 import '../../utils/number-wheel-guard.js';   // the mouse wheel must not change a focused hour box (user 2026-11-03)
 
 const STATUS_SORT_ORDER = {

@@ -14,16 +14,26 @@
  * The portal cannot write to a Google Sheet by itself, so the write goes through `send()`:
  *   - DEMO (window.__OPT_SYNC_DEMO, set only on the test-site demo copy): the "Optimizer" is a pretend copy kept in
  *     this browser (localStorage 'optSyncDemo'); the real sheet is only ever READ.
- *   - REAL: a Google web app at OPT_SYNC_URL. Not connected yet: with no address the button is not shown at all.
+ *   - REAL: a Google web app at OPT_SYNC_URL (script: Portal change package / Optimizer name sync). The button sends
+ *     only the job number and the cast numbers; the script looks the names up in the portal itself, writes the name
+ *     cells and answers with what it changed. Not connected yet: with no address the button is not shown at all.
  */
 import { GOOGLE_SHEETS } from '../../config/api-config.js';
 
 const DEMO = typeof window !== 'undefined' && window.__OPT_SYNC_DEMO === true;
 const DEMO_KEY = 'optSyncDemo';
 const OPT_SYNC_URL = '';            // address of the Google web app that writes the names; '' = not connected
+/* For a try-out before the address is published: localStorage 'optSyncUrl' in one browser. Only a Google web app
+   address is accepted, and the demo copy never uses it. */
+const WEB_APP_RE = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/;
+function syncUrl() {
+    if (DEMO) return '';
+    if (OPT_SYNC_URL) return OPT_SYNC_URL;
+    try { const own = trim(localStorage.getItem('optSyncUrl')); return WEB_APP_RE.test(own) ? own : ''; } catch (e) { return ''; }
+}
 const FIRST_ROW = 6;                // first grid row that can hold a casting
 
-export function optimizerSyncAvailable() { return DEMO || !!OPT_SYNC_URL; }
+export function optimizerSyncAvailable() { return DEMO || !!syncUrl(); }
 export function optimizerSyncIsDemo() { return DEMO; }
 
 /* ------------------------------------------------------------------ small helpers */
@@ -149,11 +159,31 @@ function demoWrite(changes) {
     localStorage.setItem(DEMO_KEY, JSON.stringify(state));
 }
 
-/** Writes the names. Demo: into the pretend copy. Real: through the Google web app (not connected yet). */
-async function send(changes) {
-    if (!changes.length) return;
-    if (DEMO) { demoWrite(changes); return; }
-    throw new Error('The Optimizer is not connected yet.');
+/**
+ * Writes the names. Demo: into the pretend copy. Real: through the Google web app.
+ * -> { changed: [{ fileId, fileLabel, tab, row, cast, from, to }], skipped: [{ cast, why }], test }
+ * The web app gets the job number and the cast numbers ONLY: it reads the names from the portal by itself.
+ * (text/plain keeps the browser from asking the script for permission first, which a Google web app cannot answer.)
+ */
+async function send(changes, job) {
+    if (!changes.length) return { changed: [], skipped: [], test: false };
+    if (DEMO) { demoWrite(changes); return { changed: changes, skipped: [], test: false }; }
+    const url = syncUrl();
+    if (!url) throw new Error('The Optimizer is not connected yet.');
+    let res;
+    try {
+        res = await fetch(url, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'sync', job, casts: [...new Set(changes.map((c) => c.cast))] }) });
+    } catch (err) { throw new Error('The Optimizer script could not be reached. Nothing was changed.'); }
+    if (!res.ok) throw new Error('The Optimizer script answered ' + res.status + '. Nothing was changed.');
+    let out = null;
+    try { out = await res.json(); } catch (err) { /* not the script's answer */ }
+    if (!out || out.ok !== true) throw new Error(out && out.error ? out.error : 'The Optimizer script did not answer as expected.');
+    return {
+        changed: (out.changed || []).map((c) => ({ fileId: c.fileId, fileLabel: c.label, tab: c.tab, row: c.row, cast: c.cast, from: c.from, to: c.to })),
+        skipped: (out.skipped || []).map((s) => ({ cast: trim(s.cast), why: clean(s.why) })),
+        test: !!out.test
+    };
 }
 
 /* ------------------------------------------------------------------ the rules */
@@ -406,32 +436,36 @@ async function runSync() {
     const chosen = status.casts.filter((c) => picked.has(c.id));
     const changes = planChanges(status, picked);
     actions().querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    let done;
     try {
-        await send(changes);
+        done = await send(changes, status.job);
         if (!DEMO) gridRead = null;         // the real sheet changed: read it again
     } catch (err) {
         hooks.showToast('Not synced: ' + (err && err.message ? err.message : err), 'error', 6000);
         drawPick();
         return;
     }
-    drawReport(status, chosen, changes);
+    drawReport(status, chosen, done.changed, done);
 }
 
-function drawReport(status, chosen, changes) {
+function drawReport(status, chosen, changes, done) {
+    // what the script itself left alone (a formula in the name cell, a name that changed in the portal meanwhile)
+    const left = (done && done.skipped) || [];
     const already = chosen.filter((c) => c.state === 'synced');
     const not = chosen.filter((c) => c.state !== 'synced' && c.state !== 'different');
     const head = changes.length
         ? '<div class="pp-os-done ok">' + plural(changes.length, 'name') + ' changed in the Optimizer.</div>'
-        : '<div class="pp-os-done">' + (not.length && !already.length ? 'Nothing was synced.' : 'Nothing needed to change.') + '</div>';
+        : '<div class="pp-os-done">' + ((not.length || left.length) && !already.length ? 'Nothing was synced.' : 'Nothing needed to change.') + '</div>';
     const section = (title, n, html, cls) => n ? '<h3 class="pp-os-h ' + (cls || '') + '">' + title + ' (' + n + ')</h3>' + html : '';
     const off = status.files.notConnected || [];
     const sheetsLine = '<div class="pp-os-sheets"><b>Optimizers looked at (connected to the Live List):</b> ' + (esc(status.files.map((f) => f.label).join(', ')) || 'none') +
         (off.length ? '<span class="off">Not connected: ' + off.map((o) => esc(o.label) + ' (' + esc(o.why) + ')').join('; ') + '</span>' : '') + '</div>';
-    body().innerHTML = head + sheetsLine +
+    body().innerHTML = head + (done && done.test ? '<div class="pp-os-warn">TEST MODE: the script wrote to its test copies, not to the real Optimizers.</div>' : '') + sheetsLine +
         section('Changed', changes.length, '<table class="pp-os-table"><thead><tr><th>Optimizer</th><th>Row</th><th>Was</th><th>Now</th></tr></thead><tbody>' +
             changes.map((c) => '<tr><td>' + esc(c.fileLabel) + '</td><td>' + c.row + '</td><td class="was">' + esc(clean(c.from) || '(empty)') + '</td><td class="now">' + esc(c.to) + '</td></tr>').join('') + '</tbody></table>', 'ok') +
         section('Not synced', not.length, '<ul class="pp-os-ul">' + not.map((c) => '<li><b>' + esc((c.phaseName ? c.phaseName + ' : ' : '') + 'Cast ' + (c.number || '?')) + '</b> ' + esc(whyNot(status, c)) + '</li>').join('') + '</ul>' +
             (not.some((c) => c.state === 'missing') ? '<p class="pp-os-foot">A cast that is scheduled in another month is found once that month&rsquo;s Optimizer is connected to the Live List. Sync again then.</p>' : ''), 'bad') +
+        section('Left alone by the script', left.length, '<ul class="pp-os-ul">' + left.map((s) => '<li><b>Cast ' + esc(s.cast || '?') + '</b> ' + esc(s.why) + '</li>').join('') + '</ul>', 'bad') +
         section('Already right', already.length, '<ul class="pp-os-ul">' + already.map((c) => '<li>' + esc(c.want) + '</li>').join('') + '</ul>') +
         section('In the Optimizer under this job, not in the portal', status.orphans.length, '<ul class="pp-os-ul">' + status.orphans.map((r) => '<li><b>Cast ' + esc(r.cast) + '</b> &ldquo;' + esc(clean(r.name)) + '&rdquo; (' + esc(r.file.label) + ', row ' + r.row + ')' +
             (r.near ? '. The portal has cast &ldquo;' + esc(r.near) + '&rdquo;: capital letters and spaces count.' : '. The portal has no casting with this number.') + '</li>').join('') + '</ul>', 'bad');
