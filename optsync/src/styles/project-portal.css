@@ -7588,8 +7588,9 @@ body.pp-clay-zoom-open .pp-ms-float { display: none !important; }
 /* ---- Folder tab label typed per casting (Casting Inventory card, above the description) ---- */
 .pp-cast-label-row { display: flex; align-items: center; gap: 6px; }
 /* 2026-12-23: "too long for the label" beside the Project Name box (Project Info) */
-.pp-name-long-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.pp-name-long-wrap > input { flex: 1 1 auto; min-width: 0; }
+/* the tag sits UNDER the box: beside it, a narrow window squeezed the name to three letters */
+.pp-name-long-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.pp-name-long-wrap > input { flex: 1 1 100%; min-width: 0; }
 /* 2026-12-23: both boxes carry a caption, same width so the boxes start on one line */
 .pp-cast-label-row > .pp-cast-card-desc-input { flex: 1 1 auto; min-width: 0; }
 .pp-cast-label-cap { flex: 0 0 auto; min-width: 112px; font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #94a3b8; padding-left: 6px; white-space: nowrap; }
