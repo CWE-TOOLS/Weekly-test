@@ -274,7 +274,8 @@ function taskDisplayName(task) {
     const name = String(task.labelName || task.resolvedProjectName || '').trim();   // 2026-12-23: like the card
     if (!name) return task.project;
     const cast = String(task.castingNumber || '').trim();
-    return cast ? `${name} · Cast ${cast}` : name;
+    const jobNo = String(task.projectNumber || '').trim();   // the name can be a phase or a typed label: the job number says whose it is
+    return [jobNo, name, cast ? `Cast ${cast}` : ''].filter(Boolean).join(' · ');
 }
 
 function detectPhaseStarts(weekTasks, allTasks, weekStart, weekEnd) {

@@ -21,6 +21,7 @@ import {
     DEPARTMENTS, DEPT_KEYS, TASKS, tasksForDept, teamAccepts, taskForPhase, SETTINGS_DEFAULTS, REVENUE_PER_HOUR, SCHEDULABLE_STATUSES, TEAM_DAY_LIMITS, teamOfDepartment, DEFAULT_CREW, taskLabel
 } from '../../config/scheduler-config.js?v=20261209-2';
 import { logger } from '../../utils/logger.js';
+import { loadPhaseNames, loadTabLabels, pickLabelName } from '../../services/label-name-service.js';   // 2026-12-23: castings named like the folder tab label
 import { getWeeklySource, setWeeklySource, resetWeeklySourceMemo, SOURCE_SCHEDULER, sourceLabel } from '../../services/weekly-source-service.js';
 import { fetchForProject as fetchStagingNotes, fetchForProjects as fetchStagingForProjects, upsertOne as saveStagingNote } from '../../services/task-descriptions-service.js?v=20261022-2';
 import '../../utils/number-wheel-guard.js';   // the mouse wheel must not change a focused hour box (user 2026-11-03)
@@ -134,6 +135,13 @@ async function loadBase() {
     }
     S.castings.sort((a, b) => (a.project_number.localeCompare(b.project_number)) || ((a.sort_order ?? 0) - (b.sort_order ?? 0)) || String(a.casting_number).localeCompare(String(b.casting_number), undefined, { numeric: true }));
     S.castingById = new Map(S.castings.map(c => [c.id, c]));
+    // 2026-12-23: the name a casting goes by on its folder tab label (own label text, else its phase), shown beside
+    // "Cast n" when it is not the project name of the row above. A read that fails leaves the rows as they were.
+    S.castNames = new Map();
+    try {
+        const [phaseNames, labels] = await Promise.all([loadPhaseNames(nums), loadTabLabels()]);
+        for (const c of S.castings) { const n = pickLabelName(labels?.rows?.get(c.id), phaseNames.get(c.phase_id)); if (n) S.castNames.set(c.id, n); }
+    } catch (err) { logger.warn('[scheduler] label names not read (rows show the cast number only)', err); }
     const ids = S.castings.map(c => c.id);
     S.phasesByCasting = new Map();
     for (let i = 0; i < ids.length; i += 60) {
@@ -219,6 +227,13 @@ function mappedPhases(castingId) {
 }
 function rowsOfCasting(castingId) { return S.rows.filter(r => r.casting_id === castingId); }
 function castingLabel(c) { return `Cast ${c.casting_number}`; }
+/** The casting's own name (folder tab label text, else its phase) when that is not the project name; '' otherwise. */
+function castName(c) {
+    const n = (c && S.castNames && S.castNames.get(c.id)) || '';
+    return n && n !== String(S.projectByNumber.get(c.project_number)?.project_name || '').trim() ? n : '';
+}
+/** "Cast 2A (Jane 15FL Tile)" for headings. */
+function castingLabelFull(c) { const n = castName(c); return n ? `${castingLabel(c)} (${n})` : castingLabel(c); }
 /** "3 types · 14 pcs · 49 sq ft" from the casting's Casting Inventory. */
 function invSummaryText(castingId) {
     const s = S.invSummary.get(castingId);
@@ -451,7 +466,7 @@ function visibleCastings() {
         if (!withRows.has(c.id) && !onSheet.has(`${c.project_number}|${c.casting_number}`)) return false;
         if (!q) return true;
         const p = S.projectByNumber.get(c.project_number);
-        return c.project_number.toLowerCase().includes(q) || (p && (p.project_name || '').toLowerCase().includes(q));
+        return c.project_number.toLowerCase().includes(q) || (p && (p.project_name || '').toLowerCase().includes(q)) || castName(c).toLowerCase().includes(q);
     }));
 }
 
@@ -724,7 +739,7 @@ function renderGrid() {
                 hourTds += `<td class="${cls} sc-hrow" ${attrs}${drag}><span class="sc-h">${hrs}</span></td>`;
             });
         }
-        h += `<tr class="sc-cast-top"><td class="sc-label"${pcStyle(c)} rowspan="2" data-cid="${c.id}" title="${esc(tip)}\n\nClick for options"><span class="sc-castnum">${esc(castingLabel(c))}</span><span class="sc-castdate">${c.casting_date ? 'cast ' + esc(shortDay(c.casting_date)) : 'no cast date'}</span>${bad ? '<span class="sc-lock" title="Scheduled hours differ from the Optimizer Hours tab"></span>' : ''}<span class="sc-castinv" title="From the Casting Inventory: types, pieces (qty + extras), finished-face sq ft">${esc(invSummaryText(c.id))}</span>${hoursSummaryHtml(c.id, report)}</td>${taskTds}</tr>`;
+        h += `<tr class="sc-cast-top"><td class="sc-label"${pcStyle(c)} rowspan="2" data-cid="${c.id}" title="${esc(tip)}\n\nClick for options"><span class="sc-castnum">${esc(castingLabel(c))}</span>${castName(c) ? `<span class="sc-castname">${esc(castName(c))}</span>` : ''}<span class="sc-castdate">${c.casting_date ? 'cast ' + esc(shortDay(c.casting_date)) : 'no cast date'}</span>${bad ? '<span class="sc-lock" title="Scheduled hours differ from the Optimizer Hours tab"></span>' : ''}<span class="sc-castinv" title="From the Casting Inventory: types, pieces (qty + extras), finished-face sq ft">${esc(invSummaryText(c.id))}</span>${hoursSummaryHtml(c.id, report)}</td>${taskTds}</tr>`;
         h += `<tr class="sc-cast-bottom">${hourTds}</tr>`;
     }
     h += '</tbody><tfoot><tr><td class="sc-label">Total optimizer hours</td>';
@@ -849,7 +864,7 @@ function renderUnscheduled() {
     const uq = S.unsSearch.trim().toLowerCase();
     const matches = (c, s) => {
         const p = S.projectByNumber.get(c.project_number);
-        return c.project_number.toLowerCase().includes(s) || (p && (p.project_name || '').toLowerCase().includes(s)) || `cast ${c.casting_number}`.toLowerCase().includes(s);
+        return c.project_number.toLowerCase().includes(s) || (p && (p.project_name || '').toLowerCase().includes(s)) || castName(c).toLowerCase().includes(s) || `cast ${c.casting_number}`.toLowerCase().includes(s);
     };
     // offered only when the PM clicked "Ready for scheduling" on the Optimizer Hours tab AND the casting has a Casting Inventory
     const all = S.castings.filter(c => !scheduled.has(c.id) && S.ready.has(c.id) && S.withInventory.has(c.id));
@@ -869,7 +884,7 @@ function renderUnscheduled() {
         const btn = hrs > 0
             ? `<button type="button" class="btn-primary" data-schedule="${c.id}">Schedule</button>`
             : '<span class="sc-uns-nohrs" title="Enter the hours on the Optimizer Hours tab first">no Optimizer Hours yet</span>';
-        return `<div class="sc-uns"><div class="sc-uns-name"><strong>${esc(c.project_number)}</strong> ${esc(castingLabel(c))}<small>${esc(p?.project_name || '')} · ${hrs > 0 ? fmtH(hrs) + ' h' : 'Optimizer Hours empty'}${c.casting_date ? ' · cast ' + esc(shortDay(c.casting_date)) : ' · no cast date'}</small></div>${btn}</div>`;
+        return `<div class="sc-uns"><div class="sc-uns-name"><strong>${esc(c.project_number)}</strong> ${esc(castingLabel(c))}<small>${esc(castName(c) || p?.project_name || '')} · ${hrs > 0 ? fmtH(hrs) + ' h' : 'Optimizer Hours empty'}${c.casting_date ? ' · cast ' + esc(shortDay(c.casting_date)) : ' · no cast date'}</small></div>${btn}</div>`;
     }).join('') + (list.length > 80 ? `<div class="sc-uns-empty">…and ${list.length - 80} more (search to narrow)</div>` : '');
 }
 
@@ -911,7 +926,7 @@ function openEditor(td) {
         </div>`;
     };
     const past = isPast(date);
-    let html = `<h4>${rows.length ? (past ? 'Task (already happened)' : 'Task mover') : 'Add a day'}</h4><div class="sc-sub">${esc(projectLabel(c.project_number))} — ${esc(castingLabel(c))} · ${esc(shortDay(date))} · ${esc(DEPARTMENTS.find(d => d.key === dept)?.label || dept)}</div>`;
+    let html = `<h4>${rows.length ? (past ? 'Task (already happened)' : 'Task mover') : 'Add a day'}</h4><div class="sc-sub">${esc(projectLabel(c.project_number))} — ${esc(castingLabelFull(c))} · ${esc(shortDay(date))} · ${esc(DEPARTMENTS.find(d => d.key === dept)?.label || dept)}</div>`;
     if (past) html += `<div class="sc-ed-alert sc-ed-past">&#128274; This day has passed. ${rows.length ? 'Its task and hours are locked — it can no longer be moved, changed or removed.' : 'Nothing can be added to a day that has passed.'} Only today and later days can be adjusted.</div>`;
     else if (holiday) html += '<div class="sc-ed-alert">Holiday — nothing can be scheduled on this day. Change the holiday list in Settings if that is wrong.</div>';
     else if (weekend && !weekendAllowed) html += `<div class="sc-ed-alert">Weekend. Work is only scheduled here if someone allows it.<br><button type="button" class="btn-secondary" id="sc-ed-allow">Allow this weekend day for this casting</button></div>`;
@@ -1609,7 +1624,7 @@ function openCastingMenu(td) {
     const report = lockReport(cid);
     const has = rowsOfCasting(cid).length > 0;
     const ed = $('sc-editor');
-    ed.innerHTML = `<h4>${esc(projectLabel(c.project_number))} — ${esc(castingLabel(c))}</h4>
+    ed.innerHTML = `<h4>${esc(projectLabel(c.project_number))} — ${esc(castingLabelFull(c))}</h4>
         <div class="sc-sub">${c.casting_date ? 'Cast date ' + esc(shortDay(c.casting_date)) : 'No cast date on the Castings tab'} · Optimizer Hours below (scheduled / tab)</div>
         <div class="sc-menu">
             <div class="sc-phases">${report.length ? report.map(r => `<div><span>${esc(r.phase.phase_name)} <small style="color:#6b7280">${esc(r.code)} · ${esc(r.dept)}${r.unmapped ? ' · <b style="color:#c2410c">unmapped</b>' : ''}</small></span><span class="${Math.abs(r.scheduled - r.optimizer) < 0.01 ? 'ok' : 'bad'}">${fmtH(r.scheduled)} / ${fmtH(r.optimizer)} h</span></div>`).join('') : '<div>No phases with hours on the Optimizer Hours tab.</div>'}</div>
@@ -1701,7 +1716,7 @@ async function openScheduleDialog(castingId, { replace = false } = {}) {
     const own = c.casting_date || '';
     const box = $('sc-sched');
     box.innerHTML = `<div class="sc-panel sc-panel-sm" role="dialog" aria-modal="true">
-        <div class="sc-panel-head"><h2>${replace ? 'Regenerate' : 'Schedule'} ${esc(castingLabel(c))} — ${esc(projectLabel(c.project_number))}</h2><button type="button" class="sc-x" data-close>&times;</button></div>
+        <div class="sc-panel-head"><h2>${replace ? 'Regenerate' : 'Schedule'} ${esc(castingLabelFull(c))} — ${esc(projectLabel(c.project_number))}</h2><button type="button" class="sc-x" data-close>&times;</button></div>
         <div class="sc-panel-body">
             <p class="sc-hint">Would you like to schedule on the next available cast day, or choose a cast day? Cast date on the job: ${own ? esc(shortDay(own)) + ' (Castings tab)' : 'none on the Castings tab'}.</p>
             <p class="sc-hint"><strong>Days per team from the Staging tab:</strong> ${esc(stagedLine)}.${noStaging.length ? ` <span class="sc-stg-warn">&#9888; No staging days for ${esc(noStaging.map(deptLabel).join(', '))} — those get 1 day each.</span>` : ''} ${fromStaged ? 'Each day carries the hours entered on the Optimizer Hours tab.' : 'This casting still uses its previous task list: each team\'s hours are split over its days.'}</p>

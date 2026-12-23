@@ -794,6 +794,14 @@ async function loadData() {
     ]);
     S.inv = inventory || new Map();
     S.project = project; S.castings = castings || []; S.logs = logs || [];
+    // 2026-12-23: a ticket is named like the folder tab label (the casting's own label text, else its phase, else the
+    // project name) with the job number. A read that fails leaves the project name.
+    S.castNames = new Map();
+    try {
+        const ln = await import(SERVICES + 'label-name-service.js');
+        const [phaseNames, labels] = await Promise.all([ln.loadPhaseNames([PROJECT_NUMBER]), ln.loadTabLabels()]);
+        for (const c of S.castings) { const n = ln.pickLabelName(labels?.rows?.get(c.id), phaseNames.get(c.phase_id)); if (n) S.castNames.set(c.id, n); }
+    } catch (err) { console.warn('[batching] label names not read, the tickets show the project name', err); }
     S.comps = comps || new Map();
     S.slump = {
         face: clampSlumpTarget(project.target_slump_face, SLUMP_TARGET_DEFAULTS.face),
@@ -1152,6 +1160,10 @@ function renderBatchTicketCard({ colorLog, batch, project, castNumber, castDate,
     </div>`;
 }
 
+/** PROJECT line of a ticket: job number + the name the casting's folder tab label carries. */
+function ticketProject(casting) {
+    return [PROJECT_NUMBER, (S.castNames && S.castNames.get(casting?.id)) || S.project?.project_name || ''].filter(Boolean).join(' · ');
+}
 function ticketPagesHtml(casting, tickets, printedOn = null, castDate = null) {
     return tickets.map(ticket => {
         const plan = planFor(ticket);
@@ -1159,7 +1171,7 @@ function ticketPagesHtml(casting, tickets, printedOn = null, castDate = null) {
         const colorLog = logById(ticket.colorLogId);
         return plan.batches.map(b => `<div class="bt-page bt-${b.type}">${renderBatchTicketCard({
             colorLog, batch: b, ticket, printedOn,
-            project: S.project?.project_name || '',
+            project: ticketProject(casting),
             castNumber: casting.casting_number || '',
             castDate: castDate || casting.casting_date || ''
         })}</div>`).join('');

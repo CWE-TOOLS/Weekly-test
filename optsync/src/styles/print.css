@@ -338,6 +338,7 @@ li:last-child {
     }
 
     /* "Cast N" under the title (2026-12-23: the title is the label name, the cast number has its own line). */
+    .print-task-job-number { margin-left: 0.5em; font-weight: 500 !important; color: #333 !important; }
     .print-task-cast-number {
         font-size: 0.95em !important;
         font-weight: 700 !important;

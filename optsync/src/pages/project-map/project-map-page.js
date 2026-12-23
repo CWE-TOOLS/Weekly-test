@@ -206,10 +206,11 @@ function summarise(tasks) {
         const iso = missing.length ? orig : effectiveDate(pn, cn, t.department, orig);   // rows without numbers cannot be moved in a dummy
         let c = out.get(key);
         if (!c) {
-            c = { key, projectNumber: pn, castingNumber: cn, sheetName, missing, days: new Map(), orig: new Map(), hours: new Map(), rows: new Map(), inv: null, lastShip: null, lastDate: null, firstDate: null, moved: false };
+            c = { key, projectNumber: pn, castingNumber: cn, sheetName, labelName: '', missing, days: new Map(), orig: new Map(), hours: new Map(), rows: new Map(), inv: null, lastShip: null, lastDate: null, firstDate: null, moved: false };
             out.set(key, c);
         }
         if ((t.invCasting || t.invSummary) && !c.inv) c.inv = t.invCasting || t.invSummary;   // the whole casting, never one cast day's share
+        if (t.labelName && !c.labelName) c.labelName = String(t.labelName).trim();   // 2026-12-23: its folder tab label text / phase, as on the weekly card
         if (!c.days.has(t.department)) c.days.set(t.department, []);
         c.days.get(t.department).push(iso);
         c.orig.set(`${t.department}|${iso}`, orig);
@@ -247,7 +248,9 @@ function projectOf(pn) { return pn ? (S.projects.get(pn) || null) : null; }
 function castLabel(c) { return c.castingNumber ? `Cast ${c.castingNumber}` : 'Cast ?'; }
 /** Red "Missing: project #, cast #" note for rows that lack their numbers ('' otherwise). */
 function missingHtml(c) { return c.missing && c.missing.length ? `<span class="pm-missing" title="Add the ${c.missing.join(' and ')} to this row in the Optimizer so it can link to the portal">Missing: ${escapeHtml(c.missing.join(', '))}</span>` : ''; }
-function jobName(c) {
+/** The name on the card (2026-12-23): like the folder tab label - the casting's own label text, else its phase, else the project name. */
+function jobName(c) { return c.labelName || projName(c); }
+function projName(c) {
     const p = projectOf(c.projectNumber);
     if (p && p.project_name) return p.project_name;
     return (c.sheetName || c.projectNumber).replace(/\s*[-–]?\s*cast\s*#?\s*[\w.]+\s*$/i, '').trim() || c.sheetName || c.projectNumber;
@@ -259,7 +262,7 @@ function shippedOn(c, before) {
     return null;
 }
 function matchesSearch(c, q = S.search) {
-    return !q || `${jobName(c)} ${c.sheetName} ${c.projectNumber} cast ${c.castingNumber} ${(projectOf(c.projectNumber) || {}).pm || ''}`.toLowerCase().includes(q);
+    return !q || `${jobName(c)} ${projName(c)} ${c.sheetName} ${c.projectNumber} cast ${c.castingNumber} ${(projectOf(c.projectNumber) || {}).pm || ''}`.toLowerCase().includes(q);
 }
 function anythingOn(iso) {
     for (const c of S.castings.values()) for (const [dept, list] of c.days) if (deptRank(dept) !== -1 && list.includes(iso)) return true;
@@ -272,7 +275,7 @@ function partition() {
     const byCol = new Map(MAP_DEPARTMENTS.map(d => [d, spec.sections.map(() => [])]));
     const shipped = [];
     const cutoff = addDays(today(), -SHIPPED_WINDOW_DAYS);
-    const byName = (a, b) => jobName(a).localeCompare(jobName(b)) || String(a.castingNumber).localeCompare(String(b.castingNumber), undefined, { numeric: true });
+    const byName = (a, b) => projName(a).localeCompare(projName(b)) || String(a.castingNumber).localeCompare(String(b.castingNumber), undefined, { numeric: true });
     for (const c of S.castings.values()) {
         const s = shippedOn(c, spec.start);
         if (s) { if (s >= cutoff) shipped.push({ c, shippedOn: s }); continue; }

@@ -30,6 +30,7 @@ import { loadBatchRules, rulesSizing } from '../../services/batch-rules.js?v=202
 import { LAYOUT_DAYS_PREFIX, resolveLayoutDays, layoutDaysSplit, castDayDates, inventoryRowsOfDay } from '../../utils/layout-days.js?v=20261203-1';
 import { loadWeekBatch, weekPrintedAt, shopNeeds, recordWeekPrints, shortStamp } from '../../utils/week-batch-track.js?v=20261210-1';
 import { logger } from '../../utils/logger.js';
+import { loadPhaseNames, loadTabLabels, pickLabelName } from '../../services/label-name-service.js';   // 2026-12-23: tickets named like the folder tab label
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -174,6 +175,11 @@ async function build() {
     }
     const ms = await loadMilestonesForProjects(pns).catch(() => ({ byCasting: new Map(), touched: new Set() }));
     S.ms = ms;
+    // 2026-12-23: a ticket is named like the folder tab label (the casting's own label text, else its phase, else the
+    // project name) with the job number. A read that fails leaves the project name, never stops the print.
+    let nmPhases = new Map(), nmLabels = { rows: new Map() };
+    try { [nmPhases, nmLabels] = await Promise.all([loadPhaseNames(pns), loadTabLabels()]); } catch (err) { logger.warn('[week-batch] label names not read, the tickets show the project name', err); }
+    const nameOf = (casting, projectName) => pickLabelName(nmLabels?.rows?.get(casting.id), nmPhases.get(casting.phase_id)) || projectName;
     // What the shop holds (2026-12-10): what the weekly printed before, and which castings' batching changed since.
     const wbIds = [];
     for (const it of items) { const d = S.projects.get(it.projectNumber); const c = d && !d.error ? d.castings.find(x => String(x.casting_number).trim() === String(it.castingNumber).trim()) : null; if (c) wbIds.push(c.id); }
@@ -188,6 +194,7 @@ async function build() {
         if (!d || d.error) { r.reason = 'job could not be loaded'; continue; }
         const casting = d.castings.find(c => String(c.casting_number).trim() === String(it.castingNumber).trim());
         if (!casting) { r.reason = 'casting not in the portal'; continue; }
+        r.cardName = nameOf(casting, r.projectName);
         r.casting = casting;
         r.onBoard = milestonesApply(it.projectNumber);
         r.ciFinal = (ms.byCasting.get(casting.id)?.get('Casting Inventory')?.status || MS.RED) === MS.GREEN;
@@ -217,7 +224,7 @@ async function build() {
             const liveTickets = leftOver.length ? dayTickets.filter(tk => !leftOver.includes(tk)) : dayTickets;
             if (leftOver.length) r.leftOver = leftOver.map(colourName).join(', ');
             const out = buildTicketPages({
-                casting, projectName: r.projectName, tickets: liveTickets, logs: d.logs, components: d.comps.get(casting.id) || [],
+                casting, projectName: `${r.projectNumber} · ${r.cardName || r.projectName}`, tickets: liveTickets, logs: d.logs, components: d.comps.get(casting.id) || [],
                 slumpTargets: d.slump, printedOn: S.printedOn, castDate: it.date, rules: d.rules, sizing: rulesSizing(d.rules),
                 castLabel: it.split ? `${casting.casting_number || ''} \u2014 DAY ${it.dayN} OF ${it.dayOf}` : null
             });
@@ -246,7 +253,7 @@ function coverHtml(results) {
         if (r.wbNeed) flags.unshift('<span class="wb-replace">NEW TICKETS — REPLACE the ones printed ' + escapeHtml(shortStamp(r.wbPrintedAt)) + '</span>');
         return flags.length ? flags.join('<br>') : 'tickets';
     };
-    const rows = results.map(r => `<tr class="${r.pages ? '' : 'wb-miss'}"><td>${escapeHtml(r.date || '')}</td><td>${escapeHtml(r.projectNumber)} · ${escapeHtml(r.projectName)}</td><td>Cast ${escapeHtml(r.castingNumber)}${r.dayLabel ? ' \u00b7 ' + escapeHtml(r.dayLabel) : ''}</td><td class="wb-num">${r.batches || ''}</td><td>${statusOf(r)}</td></tr>`).join('');
+    const rows = results.map(r => `<tr class="${r.pages ? '' : 'wb-miss'}"><td>${escapeHtml(r.date || '')}</td><td>${escapeHtml(r.projectNumber)} · ${escapeHtml(r.cardName || r.projectName)}</td><td>Cast ${escapeHtml(r.castingNumber)}${r.dayLabel ? ' \u00b7 ' + escapeHtml(r.dayLabel) : ''}</td><td class="wb-num">${r.batches || ''}</td><td>${statusOf(r)}</td></tr>`).join('');
     const totalBatches = printable.reduce((n, r) => n + r.batches, 0);
     const replaces = printable.filter(r => r.wbNeed);
     const replaceBox = replaces.length ? `<div class="wb-replace-box"><b>${replaces.length} CASTING${replaces.length === 1 ? '' : 'S'} WITH NEW BATCH TICKETS.</b> The batching changed after the tickets were printed. Throw away the old tickets of: ${escapeHtml(replaces.map(r => r.projectNumber + ' cast ' + r.castingNumber + (r.dayLabel ? ' (' + r.dayLabel.toLowerCase() + ')' : '')).join(', '))}.</div>` : '';

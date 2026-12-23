@@ -56,10 +56,11 @@ function summariseCastings(tasks) {
         const key = placementKey(pn, cn);
         let c = out.get(key);
         if (!c) {
-            c = { key, projectNumber: pn, castingNumber: cn, sheetName: String(t.project || '').trim(), firstFinish: null, finishDays: 0, finishDaysDone: 0, lastShip: null, next: null, inv: null, lastDate: null };
+            c = { key, projectNumber: pn, castingNumber: cn, sheetName: String(t.project || '').trim(), labelName: '', firstFinish: null, finishDays: 0, finishDaysDone: 0, lastShip: null, next: null, inv: null, lastDate: null };
             out.set(key, c);
         }
         if ((t.invCasting || t.invSummary) && !c.inv) c.inv = t.invCasting || t.invSummary;   // the whole casting, never one cast day's share
+        if (t.labelName && !c.labelName) c.labelName = String(t.labelName).trim();   // 2026-12-23: its folder tab label text / phase, as on the weekly card
         if (FINISHING_DEPARTMENTS.includes(t.department)) {
             c.finishDays++;
             if (iso <= now) c.finishDaysDone++;
@@ -74,7 +75,9 @@ function summariseCastings(tasks) {
 
 function projectOf(pn) { return S.projects.get(pn) || null; }
 
-function jobName(c) {
+/** The name on the card (2026-12-23): like the folder tab label - the casting's own label text, else its phase, else the project name. */
+function jobName(c) { return c.labelName || projName(c); }
+function projName(c) {
     const p = projectOf(c.projectNumber);
     if (p && p.project_name) return p.project_name;
     return (c.sheetName || c.projectNumber).replace(/\s*[-–]?\s*cast\s*#?\s*[\w.]+\s*$/i, '').trim() || c.sheetName || c.projectNumber;
@@ -117,7 +120,7 @@ function partition() {
         if (row.shipped_on) { if (row.shipped_on >= cutoff) shipped.push({ c, shippedOn: row.shipped_on }); }
         else onMap.push(c);
     }
-    const byName = (a, b) => jobName(a).localeCompare(jobName(b)) || String(a.castingNumber).localeCompare(String(b.castingNumber), undefined, { numeric: true });
+    const byName = (a, b) => projName(a).localeCompare(projName(b)) || String(a.castingNumber).localeCompare(String(b.castingNumber), undefined, { numeric: true });
     onMap.sort(byName);
     shipped.sort((a, b) => b.shippedOn.localeCompare(a.shippedOn) || byName(a.c, b.c));
     return { onMap, shipped };
@@ -131,7 +134,7 @@ function castingByKey(key) {
 }
 
 function searchText(c) {
-    return `${jobName(c)} ${c.sheetName || ''} ${c.projectNumber} cast ${c.castingNumber} ${(projectOf(c.projectNumber) || {}).pm || ''}`.toLowerCase();
+    return `${jobName(c)} ${projName(c)} ${c.sheetName || ''} ${c.projectNumber} cast ${c.castingNumber} ${(projectOf(c.projectNumber) || {}).pm || ''}`.toLowerCase();
 }
 function matchesSearch(c, q = S.search) { return !q || searchText(c).includes(q); }
 

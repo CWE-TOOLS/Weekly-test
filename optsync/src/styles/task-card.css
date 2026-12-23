@@ -145,6 +145,9 @@
   text-align: center;
 }
 
+/* 2026-12-23: the job number beside "Cast N" */
+.task-job-number { margin-left: 0.5em; font-weight: 500; opacity: 0.75; }
+
 .task-cast-number {
   font-weight: 600;
   font-size: 0.9rem;

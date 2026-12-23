@@ -142,7 +142,8 @@ function createPrintTaskCard(task, departmentClass) {
     const cardCast = String(task.castingNumber || '').trim();
     const named = !!(cardName && cardCast);
     const titleHtml = named ? escapeHtml(cardName) : (task.project || 'Unknown Project');
-    const castNumberHtml = named ? `<div class="print-task-cast-number">Cast ${escapeHtml(cardCast)}</div>` : '';
+    const cardJobNo = String(task.projectNumber || '').trim();   // the job number beside the cast: the title can be a phase or a typed label
+    const castNumberHtml = named ? `<div class="print-task-cast-number">Cast ${escapeHtml(cardCast)}${cardJobNo ? `<span class="print-task-job-number">${escapeHtml(cardJobNo)}</span>` : ''}</div>` : '';
     // The casting's description from the Casting Inventory header (2026-11-06), e.g. "LH Broadway".
     const castingDescHtml = String(task.castingDescription || '').trim()
         ? `<div class="print-task-casting-desc">${escapeHtml(String(task.castingDescription).trim())}</div>`

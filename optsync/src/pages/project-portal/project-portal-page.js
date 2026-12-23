@@ -5533,25 +5533,63 @@ function reprintOthersPlace() {
     if (invFloatEl && !invFloatEl.hidden) invFloatEl.style.top = Math.round(underReprint(headerBottom() + 12)) + 'px';
     try { window.__ppJigFloats?.(); } catch { /* the Jig List tab was never opened */ }
 }
+// 2026-12-22 (user: the Job Batching bubble "gets buried" at the bottom of the column): the last box used to squeeze
+// itself into whatever was left, so the boxes above never knew it was short of room. Now every box counts at its
+// FULL height, and the column gives way from the top, least useful words first:
+//   1. the green "matches" box loses its sentence (the title says it),  2. Print again loses its sentence,
+//   3. Print again shows its title and button only,  4. the Castings list gets shorter and scrolls (never under two rows).
+// Whatever is still missing after that scrolls inside the last box, as before.
+const CASTS_LIST_MIN = 64;
 function placeReprintFloat() {
     const shown = !!reprintEl && !reprintEl.hidden;
+    const top = Math.round(msTopOffset() + 12);
+    // the room the boxes under it take, each at its full height (a box that scrolls inside counts unclipped)
+    let lo = Infinity, hi = -Infinity;
+    for (const id of REPRINT_UNDER_IDS) {
+        const el = document.getElementById(id);
+        if (!el || el.hidden) continue;
+        const r = el.getBoundingClientRect();
+        lo = Math.min(lo, r.top);
+        hi = Math.max(hi, r.top + Math.max(r.height, el.scrollHeight + (el.offsetHeight - el.clientHeight)));
+    }
+    let need = hi > lo ? hi - lo + 8 : 0;
+    // ... as if nothing had given way yet: put back what steps 1 and 4 took on the last pass
+    const green = (staleFloatEl && !staleFloatEl.hidden && staleFloatEl.classList.contains('pp-bt-fresh')) ? staleFloatEl : null;
+    const wasTight = !!staleFloatEl && staleFloatEl.classList.contains('pp-stale-tight');
+    let greenGain = 0;
+    if (green) {
+        green.classList.remove('pp-stale-tight'); const full = green.offsetHeight;
+        green.classList.add('pp-stale-tight'); greenGain = Math.max(0, full - green.offsetHeight);
+        green.classList.toggle('pp-stale-tight', wasTight);
+        if (wasTight) need += greenGain;
+    }
+    const list = (castsFloatEl && !castsFloatEl.hidden) ? castsFloatEl.querySelector('.pp-bt-casts-float-list') : null;
+    const oldListMax = castsFloatEl?.querySelector('.pp-bt-casts-float-list')?.style.maxHeight || '';
+    const listFull = list ? Math.min(list.scrollHeight, Math.round(window.innerHeight * 0.4)) : 0;   // 40vh is its own limit
+    if (list && oldListMax) need += Math.max(0, listFull - list.clientHeight);
+
     if (shown) {
-        const top = Math.round(msTopOffset() + 12);
         reprintEl.style.top = top + 'px';
         reprintEl.style.zIndex = clZoomSide ? '54' : '';
-        let lo = Infinity, hi = -Infinity;
-        for (const id of REPRINT_UNDER_IDS) { const el = document.getElementById(id); if (el && !el.hidden) { const r = el.getBoundingClientRect(); lo = Math.min(lo, r.top); hi = Math.max(hi, r.bottom); } }
-        const need = hi > lo ? hi - lo + 8 : 0;                           // the room the boxes under it take
-        const over = () => top + reprintEl.offsetHeight + need > window.innerHeight - 8;
         reprintEl.classList.remove('pp-reprint-tight', 'pp-reprint-compact');
-        if (over()) reprintEl.classList.add('pp-reprint-tight');
-        if (over()) reprintEl.classList.add('pp-reprint-compact');
     }
-    const rect = shown && !clZoomSide ? reprintEl.style.top + '|' + reprintEl.offsetHeight : '';
+    let tight = false;
+    const short = () => (shown && !clZoomSide ? top + reprintEl.offsetHeight : top - 8) + need - (tight ? greenGain : 0) - (window.innerHeight - 12);   // 12 = the bottom margin the last box keeps (batch-rules.js)
+    const hasColumn = need > 0;
+    if (hasColumn && short() > 0 && greenGain > 0) tight = true;                       // 1
+    if (shown && hasColumn && short() > 0) reprintEl.classList.add('pp-reprint-tight');    // 2
+    if (shown && hasColumn && short() > 0) reprintEl.classList.add('pp-reprint-compact');  // 3
+    let listMax = '';
+    if (list && hasColumn && short() > 0 && listFull > CASTS_LIST_MIN) listMax = Math.max(CASTS_LIST_MIN, Math.round(listFull - short())) + 'px';   // 4
+    if (staleFloatEl) staleFloatEl.classList.toggle('pp-stale-tight', tight);
+    for (const l of castsFloatEl ? castsFloatEl.querySelectorAll('.pp-bt-casts-float-list') : []) l.style.maxHeight = l === list ? listMax : '';
+
+    const rect = (shown && !clZoomSide ? reprintEl.style.top + '|' + reprintEl.offsetHeight : '') + '|' + (tight ? 't' : '') + '|' + listMax;
     if (rect !== reprintRect) { reprintRect = rect; reprintOthersPlace(); }     // it moved, grew, shrank or left: the others follow
 }
 function placeReprintSoon() { if (!reprintPlaceRaf) reprintPlaceRaf = requestAnimationFrame(() => { reprintPlaceRaf = 0; placeReprintFloat(); }); }
 document.addEventListener('scroll', placeReprintSoon, { passive: true, capture: true });
+document.addEventListener('click', (e) => { if (e.target.closest?.('[data-btr-expand], [data-btr-collapse]')) placeReprintSoon(); });   // the Job Batching bubble opened or folded
 window.addEventListener('resize', placeReprintSoon, { passive: true });
 
 /** The pop-up: everything that is out of date, by the paper it prints on. One kind of paper at a time. */
@@ -7474,7 +7512,7 @@ function updateMsFloat() {
             case 'optimizer': if (currentOptCastingId) html = msCastHead(currentOptCastingId) + optMsLine(currentOptCastingId); break;
             case 'staging': if (currentStagingCastingId) html = msCastHead(currentStagingCastingId) + msLine(currentStagingCastingId, 'Staging'); break;
             case 'color-log': html = msListChips(scoped, 'Color Log'); break;
-            case 'info': html = msListChips(scoped, TAB_LABEL) + msListChips(scoped, 'Shop Folder Cover', 'Final Shop Folder Cover'); break;
+            case 'info': html = msListChips(scoped, TAB_LABEL) + '<span class="pp-ms-break"></span>' + msListChips(scoped, 'Shop Folder Cover', 'Final Shop Folder Cover'); break;   // each list on its own line (user 2026-12-22)
             default: html = '';
         }
     }
@@ -7887,7 +7925,7 @@ function getComponentCount(crateId) {
     return n;
 }
 
-// Tracking rows have a Truck box (1–20) and a Crate # box (1–20). Together they say where THIS panel
+// Tracking rows have a Truck box (1–20) and a Crate # box (1–30). Together they say where THIS panel
 // goes; changing either box moves only this panel. A crate number with no truck is a crate that has
 // not been put on a truck yet (the Shipping tab can give it one later, or the Truck box here can).
 // Picking a truck before a crate number is remembered for the row until a crate number is picked.
@@ -8039,7 +8077,7 @@ function truckOptionsHtml(selectedTruck, { bulk = false } = {}) {
     const opts = [...nums].sort((a, b) => a - b).map(t => `<option value="${t}"${!bulk && t === Number(selectedTruck) ? ' selected' : ''}>Truck ${t}</option>`);
     return head.concat(opts).join('');
 }
-/** Options for the Crate # boxes: 1–20 plus any other number already in use in this phase. Numbers only. */
+/** Options for the Crate # boxes: 1–30 plus any other number already in use in this phase. Numbers only. */
 function crateOptionsHtml(selectedId, { bulk = false } = {}) {
     const crates = getCratesForActivePhase();
     const head = bulk
@@ -9023,7 +9061,8 @@ async function loadCastDayContext() {
             if (isMine(t) || !dates.includes(isoDay(parseDate(t.date)))) continue;
             const tpn = String(t.projectNumber || '').trim(), tcn = String(t.castingNumber || '').trim();
             const key = tpn ? `${tpn}|${tcn}` : `name|${String(t.project || '').trim().toLowerCase()}`;
-            const e = byKey.get(key) || { key, project_number: tpn, casting_number: tcn, taskName: String(t.resolvedProjectName || t.project || '').trim(), taskSide: null, dates: new Set(), allDates: new Set() };
+            const e = byKey.get(key) || { key, project_number: tpn, casting_number: tcn, taskName: String(t.resolvedProjectName || t.project || '').trim(), labelName: '', taskSide: null, dates: new Set(), allDates: new Set() };
+            if (!e.labelName && t.labelName) e.labelName = String(t.labelName).trim();   // 2026-12-23: its folder tab label text / phase, as on the weekly card
             if (!e.taskSide && ['A', 'B', 'AB'].includes(t.castingSide)) e.taskSide = t.castingSide;
             e.dates.add(isoDay(parseDate(t.date)));          // which of THIS casting's days they share
             byKey.set(key, e);
@@ -9046,7 +9085,7 @@ async function loadCastDayContext() {
                 id: r ? r.id : null,
                 project_number: e.project_number || '',
                 casting_number: e.casting_number,
-                projectName: e.project_number ? (clProjectNames.get(e.project_number) || e.taskName) : e.taskName,
+                projectName: e.labelName || (e.project_number ? (clProjectNames.get(e.project_number) || e.taskName) : e.taskName),
                 casting_side: ['A', 'B', 'AB'].includes(r?.casting_side) ? r.casting_side : e.taskSide,
                 inPortal: !!r,
                 dates: [...e.dates].sort(), allDates: castDayDates([...e.allDates].map(x => ({ iso: x.split('|')[0], day: x.split('|')[1] }))),
@@ -9713,7 +9752,7 @@ async function deriveLayoutBaseMilestones() {
 function printLayoutConditionNotice(castingId, cond) {
     const casting = currentCastings.find(c => c.id === castingId);
     const projectName = (document.getElementById('pp-f-project_name')?.value || '').trim();
-    const job = [currentProjectNumber, projectName].filter(Boolean).join(' ');
+    const job = [currentProjectNumber, castJobName(casting, projectName)].filter(Boolean).join(' ');   // 2026-12-23: named like the folder tab label
     const cast = casting?.casting_number || '';
     const today = new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
     const html = `<!doctype html><html><head><meta charset="utf-8"><title>Casting Layout — Special Condition — ${escapeHtml(job)} — Cast ${escapeHtml(cast)}</title><style>
@@ -10214,7 +10253,7 @@ function renderTrackSection(casting) {
     `;
 }
 
-const CRATE_NUMBER_OPTIONS = Array.from({ length: 20 }, (_, i) => String(i + 1));
+const CRATE_NUMBER_OPTIONS = Array.from({ length: 30 }, (_, i) => String(i + 1));   // 30 since 2026-12-23 (user), was 20
 
 function renderTrackCard(comp, castingId) {
     const lockTitle = 'Synced from Castings inventory — edit there';
@@ -14805,6 +14844,7 @@ function updateRulesFloat() {
         onChange: handleBatchRulesChange
     });
     syncFloatShift();
+    placeReprintSoon();   // the column makes room for it (2026-12-22)
 }
 
 // ---- Target Slump bubble (2026-11-25, user: "add the slump inputs as a bubble too") ----
@@ -15690,7 +15730,7 @@ function renderBatchAssignTable(plan) {
 
 function renderBatchTicketCards(casting, ticket, plan) {
     const activeLog = getActiveBatchColorLog(casting, ticket);
-    const projectName = document.getElementById('pp-f-project_name')?.value || '';
+    const projectName = castJobLine(casting);   // 2026-12-23: job number + the name the folder tab label carries
     const sampleName = activeLog?.name || '';
     const castMethod = activeLog?.castMethod || '';
     const castNumber = btCastLabel(casting, ticket);
@@ -17479,7 +17519,7 @@ function buildTrackPrintHtml(casting, components, projectNumber, projectName, da
         .sort((a, b) => TRACK_PRINT_ORDER.indexOf(a) - TRACK_PRINT_ORDER.indexOf(b));
 
     // ---------- Header values ----------
-    const projectLabel = [projectNumber, projectName]
+    const projectLabel = [projectNumber, castJobName(casting, projectName)]   // 2026-12-23: named like the folder tab label, with the job number
         .map(s => (s == null ? '' : String(s).trim()))
         .filter(Boolean)
         .join(' — ');
@@ -18895,6 +18935,19 @@ function castLabelDefault(casting) {
     const phase = currentPhasesEnabled ? String(currentPhases.find(p => p.id === casting?.phase_id)?.phase_name || '').trim() : '';
     return phase || String(document.getElementById('pp-f-project_name')?.value || '').trim().replace(/\s*\n\s*/g, ' ') || 'PROJECT NAME';
 }
+/** The name a casting goes by outside the two labels (2026-12-23: tracking sheet, batch tickets, Optimizer Hours print,
+ *  Casting Layout notice; the same order as the weekly cards): the text typed in its Folder tab label box, else its
+ *  phase once the phase has a name of its own, else the project name. The caller puts the job number beside it. */
+function castJobName(casting, projectName = null) {
+    const own = castLabelOf(casting);
+    const phase = currentPhasesEnabled ? String(currentPhases.find(p => p.id === casting?.phase_id)?.phase_name || '').trim() : '';
+    const project = String(projectName ?? document.getElementById('pp-f-project_name')?.value ?? '').trim().replace(/\s*\n\s*/g, ' ');
+    return own || (phase && !phaseNameIsDefault(phase) ? phase : '') || project;
+}
+/** "0896 · Jane 15FL Tile": the job number with that name (the PROJECT line of a batch ticket). */
+function castJobLine(casting, projectName = null) {
+    return [String(currentProjectNumber || '').trim(), castJobName(casting, projectName)].filter(Boolean).join(' · ');
+}
 function castLabelTooLong(casting, text) {
     const top = cleanCastLabel(text);
     return !!top && tabLabelHeadTooLong({ top, cast: formatStickerCasting(casting?.casting_number) });
@@ -19763,8 +19816,9 @@ function buildOptPrintPage(casting, phases, projectNumber, projectName) {
     const phaseName = currentPhasesEnabled
         ? (currentPhases.find(p => p.id === casting.phase_id)?.phase_name || '')
         : '';
-    const projectLabel = [projectNumber, projectName].filter(Boolean).map(s => escapeHtml(s)).join(' — ');
-    const castLabel = phaseName ? `${escapeHtml(phaseName)} &middot; Cast ${escapeHtml(num)}` : `Cast ${escapeHtml(num)}`;
+    const jobName = castJobName(casting, projectName);   // 2026-12-23: named like the folder tab label, with the job number
+    const projectLabel = [projectNumber, jobName].filter(Boolean).map(s => escapeHtml(s)).join(' — ');
+    const castLabel = phaseName && String(phaseName).trim() !== jobName ? `${escapeHtml(phaseName)} &middot; Cast ${escapeHtml(num)}` : `Cast ${escapeHtml(num)}`;   // the phase only when the line above is not the phase already
 
     const stagedCells = optScheduler ? optStagedCells(String(num)).filter(c => c.hours != null || c.taskName) : [];
     if (stagedCells.some(c => Number(c.hours) > 0)) {
@@ -20056,7 +20110,7 @@ function handlePrintBatchTicketsNow(castingId, days = null) {
         return false;
     }
 
-    const projectName = document.getElementById('pp-f-project_name')?.value || '';
+    const projectName = castJobLine(casting);   // 2026-12-23: job number + the name the folder tab label carries
     btLastPrintedDays = btDays(castingId)
         ? { printed: [...new Set(printable.map(p => btDayOf(p.ticket)))], batched: [...new Set(every.map(p => btDayOf(p.ticket)))] } : null;
     if (leftOver.length) showToast(`Not printed, left over (${btDays(castingId) ? 'nothing of that color casts on that day any more' : 'no piece of this casting is that color any more'}): ${leftOver.join(', ')}`, 'info', 10000);

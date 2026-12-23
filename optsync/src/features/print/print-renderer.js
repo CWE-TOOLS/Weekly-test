@@ -828,7 +828,7 @@ function _boardLabel(task) {
     if (!cast) return proj;
     // 2026-12-23: named like the weekly card: the casting's folder tab label text, else its phase, else the project name.
     const cardName = String(task.labelName || task.resolvedProjectName || '').trim();
-    if (cardName) return `${cardName} Cast #${cast}`;
+    if (cardName) return `${[String(task.projectNumber || '').trim(), cardName].filter(Boolean).join(' ')} Cast #${cast}`;   // with the job number
     // Most project names already embed the cast number (e.g. "Hancock
     // Whitney FE - Cast #2" or "7 Fairfield Cast 16"). If so, return the
     // project name as-is to avoid the duplicated "Cast #N" tail we were

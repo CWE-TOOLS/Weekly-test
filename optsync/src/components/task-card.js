@@ -74,6 +74,9 @@ export function createTaskCard(task, rowClass, isEditingUnlocked) {
         const castDiv = document.createElement('div');
         castDiv.className = 'task-cast-number';
         castDiv.textContent = `Cast ${task.castingNumber}`;
+        // 2026-12-23: the job number beside the cast. The name above can be a phase or a typed label ("East"); the number says whose it is.
+        const jobNo = String(task.projectNumber || '').trim();
+        if (jobNo) { const noSpan = document.createElement('span'); noSpan.className = 'task-job-number'; noSpan.textContent = jobNo; castDiv.appendChild(noSpan); }
         card.appendChild(castDiv);
     }
     // The casting's description from the Casting Inventory header (2026-11-06), e.g. "LH Broadway".
