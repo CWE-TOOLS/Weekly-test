@@ -137,7 +137,7 @@ import { LAYOUT_DAYS_PREFIX, normLayoutDays, resolveLayoutDays, layoutDayRows, l
 import { REPAIR_KIT_PREFIX, REPAIR_KIT_LABEL, normRepairKit, repairKitStates, repairKitAfterClick, repairKitAfterPrint, repairKitToStore } from '../../utils/repair-kit.js?v=20261125-7';
 import { activateJigListTab, jigImportSignature, jigStoredSignature } from './jig-list.js?v=20261223-1';
 import { CI_DEPENDENT, MS, CI_STATE, milestonesApply, AUTO_MILESTONES, PORTAL_MANUAL_MILESTONES, APPROVALS_TAB_ITEMS } from '../../config/milestones-config.js?v=20261222-2';
-import { SLUMP_TARGET_DEFAULTS, FINAL_BACKUP_PIG_REDUCTION_PCT, parsePigReduction, BT_IMPORT_META, btOverrides, btImportStamp, btStampDate, additiveAmount, batchTotalsRows, renderBatchTotals, clampSlumpTarget, formatSlumpLabel, renderSlumpGraphic, renderBatchTicketCard, BATCH_PRINT_CSS, leftOverTicket } from '../../services/batch-ticket-render.js?v=20261125-1';
+import { SLUMP_TARGET_DEFAULTS, FINAL_BACKUP_PIG_REDUCTION_PCT, parsePigReduction, BT_IMPORT_META, btOverrides, btImportStamp, btStampDate, additiveAmount, batchTotalsRows, renderBatchTotals, clampSlumpTarget, formatSlumpLabel, renderSlumpGraphic, renderBatchTicketCard, BATCH_PRINT_CSS, leftOverTicket } from '../../services/batch-ticket-render.js?v=20261231-2';
 import { finishingProductsHtml, faceSqFtOfInventory, loadFinishingDefs, initFinishingEditor } from '../../services/finishing-products.js?v=20261207-2';   // moved out 2026-10-30 so the weekly's week print shares the ticket code
 import { loadBatchRules, saveBatchRules, rulesSizing, rulesPigReduction, drawBatchRulesPanel, setBatchRulesStatus, updateBatchRulesFloat, loadBatchPresets, saveBatchPreset, deleteBatchPreset } from '../../services/batch-rules.js?v=20261125-5';   // job batching rules (2026-11-25)
 import { invHash as invHashShared, invFingerprintRows, invColourFingerprintRows, invTypeColourFingerprintRows, printRebase, invMarkMatches, marksUpgraded } from '../../services/inventory-marks.js?v=20261210-10';
@@ -160,7 +160,8 @@ import { pieceWeight, logFor, fmtLb, fmtLbTotal, weightTip } from '../../utils/a
 import { initTypeMaster, typeMasterCuFt, loadTypeMaster, renderTypeMaster, refreshTypeMasterStatus, typeMasterActive, typeCellHtml, typeMasterOverCheck, typeMasterPasteCheck, typeMasterMissing, typeMasterEntries, typeMasterFillButtonHtml, typeMasterFill, typeMasterKey, typeMasterNewerPillHtml, loadTypeMasterBases, typeMasterTakeFusion, TM_NEW } from './type-master.js?v=20261216-1';
 import { initInventorySearch, renderInventorySearch } from './inventory-search.js?v=20261116-1';
 import { initOptimizerSync, openOptimizerSync, optimizerSyncAvailable, refreshOptimizerSyncButton } from './optimizer-sync.js?v=20261223-2';
-import { CL_ITEMS, CL_OTHER, clItemOf, clTypicalUnit, clNameRemark, clTemplateRows } from '../../utils/color-log-items.js?v=20261231-1';   // color log names are picked from a list (2026-12-31)
+import { CL_ADD, clItemsFor, clItemOf, clTypicalUnit, clNameRemark, clTemplateRows } from '../../utils/color-log-items.js?v=20261231-2';   // color log names are picked from a list (2026-12-31)
+import { initColorLogLists, loadColorLogLists, openColorLogLists } from './color-log-lists.js?v=20261231-2';                      // "Manage lists": the lists are kept in the portal
 import '../../utils/number-wheel-guard.js';   // the mouse wheel must not change a focused hour box (user 2026-11-03)
 
 const STATUS_SORT_ORDER = {
@@ -10882,27 +10883,31 @@ function clUnitSelect(selected, typical = '') {
 }
 
 // ----- Names are PICKED, not typed (user, 2026-12-31) -----
-// Every list of a color log (ingredients, additives, aggregates, pigments, grout, fill coat) has its own item
-// list in utils/color-log-items.js. Picking an item sets its usual unit. "Other… (type it)" is the way out for an
-// item the list does not have. A name already in a log that is not on the list is shown as it is, outlined, and is
+// Every list of a color log (ingredients, additives, aggregates, pigments, grout, fill coat) offers the items of the
+// shop's lists (utils/color-log-items.js; edited in the portal through "Manage lists", pages/project-portal/
+// color-log-lists.js). Picking an item sets its usual unit. "+ Add to the list…" opens the lists, so a new item is
+// written once, for everybody. A name already in a log that is not on the list is shown as it is, outlined, and is
 // never changed by the page: only picking another name changes it. The stored shape of a log is unchanged.
-const clTypingName = new WeakSet();     // rows whose name is being typed after "Other…" (this screen only)
-
 function clNameCell(type, item) {
     const name = item.name || '';
-    if (clTypingName.has(item)) {
-        return `<td><div class="pp-cl-name-typed"><input type="text" value="${escapeAttr(name)}" data-cl-field="name" placeholder="Type the name"><button type="button" class="pp-cl-name-back" data-cl-name-back title="Back to the list">&#9662;</button></div></td>`;
-    }
-    const listed = CL_ITEMS[type] || [];
+    const listed = clItemsFor(type);
     const exact = listed.some(it => it.name === name);
     const remark = clNameRemark(type, name);
     const own = (name && !exact)
-        ? `<option value="${escapeAttr(name)}" selected>${escapeHtml(name)}${clItemOf(type, name) ? '' : ' (not on the list)'}</option>` : '';
+        ? `<option value="${escapeAttr(name)}" selected>${escapeHtml(name)}${remark ? ' (not on the list)' : ''}</option>` : '';
     const tip = remark ? `${name}: ${remark}` : name;      // the box can be narrower than the name
     return `<td><select class="pp-cl-name-select${remark ? ' pp-cl-odd' : ''}" data-cl-field="name"${tip ? ` title="${escapeAttr(tip)}"` : ''}>` +
         `<option value=""${name ? '' : ' selected'}>— Pick —</option>${own}` +
         listed.map(it => `<option value="${escapeAttr(it.name)}"${it.name === name ? ' selected' : ''}>${escapeHtml(it.name)}</option>`).join('') +
-        `<option value="${CL_OTHER}">Other… (type it)</option></select></td>`;
+        `<option value="${CL_ADD}">+ Add to the list…</option></select></td>`;
+}
+
+/** The lists changed (saved here, or re-read): redraw the color log and the standard color on screen. */
+function clListsChanged() {
+    try {
+        if (currentProjectNumber && currentColorLog) renderColorLog();
+        if (editingPreset) renderPresetEditor();
+    } catch (err) { logger.warn('[color-log] redraw after a list change:', err); }
 }
 
 let clNoteListSeq = 0;
@@ -10926,12 +10931,9 @@ function clNamePicked(log, tr, select, rerender) {
     const item = clRowItem(log, tr);
     if (!item) return false;
     const type = tr.dataset.clType;
-    const tbody = tr.closest('tbody');
-    const idx = tr.dataset.clIdx;
-    if (select.value === CL_OTHER) {
-        clTypingName.add(item);
+    if (select.value === CL_ADD) {                   // "+ Add to the list…": the row keeps its name, the lists window opens
         rerender(type);
-        tbody?.querySelector(`tr[data-cl-idx="${idx}"] input[data-cl-field="name"]`)?.focus();
+        openColorLogLists(type, { addNew: true });
         return false;
     }
     item.name = select.value;
@@ -10940,14 +10942,6 @@ function clNamePicked(log, tr, select, rerender) {
     rerender(type);
     if (type === 'base') { rerender('pigment'); rerender('fillCoat'); }
     return true;
-}
-
-/** "Back to the list" beside a typed name. */
-function clNameBack(log, tr, rerender) {
-    const item = clRowItem(log, tr);
-    if (!item) return;
-    clTypingName.delete(item);
-    rerender(tr.dataset.clType);
 }
 
 /** After a unit change: outline the unit when it is not the item's usual one. */
@@ -11306,6 +11300,7 @@ async function activateColorLogTab() {
         }
     }
 
+    await loadColorLogLists();          // the name lists as they are now (somebody may have added an item)
     renderColorLog();
     renderColorLogsToolbar();
     await refreshPresetPicker();
@@ -11791,6 +11786,8 @@ function initStandardColorsEvents() {
 
     const newBtn = document.getElementById('pp-sc-new');
     if (newBtn) newBtn.addEventListener('click', () => startNewPreset());
+    const listsBtn = document.getElementById('pp-sc-lists-btn');
+    if (listsBtn) listsBtn.addEventListener('click', () => openColorLogLists('base'));
 
     const listEl = document.getElementById('pp-sc-list');
     if (listEl) listEl.addEventListener('click', (e) => {
@@ -11809,8 +11806,6 @@ function initStandardColorsEvents() {
             showPresetEditor(false); renderStandardColorsList();
             return;
         }
-        const backBtn = e.target.closest('[data-cl-name-back]');
-        if (backBtn) { if (editingPreset) clNameBack(editingPreset, backBtn.closest('tr'), pclRenderType); return; }
         const addBtn = e.target.closest('[data-cl-add]');
         if (addBtn) { pclHandleAdd(addBtn.dataset.clAdd); return; }
         const removeBtn = e.target.closest('[data-cl-remove]');
@@ -13083,6 +13078,10 @@ function wireEvents() {
     });
 
     // Sync Optimizer Names — Info tab (user 2026-12-22). The job as the portal has it right now, every phase.
+    // Color Log lists (2026-12-31): the saved lists replace the built-in ones; an edit redraws what is on screen.
+    initColorLogLists({ onChange: clListsChanged });
+    loadColorLogLists().then(changed => { if (changed) clListsChanged(); });
+
     initOptimizerSync({
         showToast,
         getJob: () => currentProjectNumber ? {
@@ -13281,9 +13280,8 @@ function wireEvents() {
                 return;
             }
 
-            const backBtn = e.target.closest('[data-cl-name-back]');
-            if (backBtn) {
-                if (!isColorLogLocked() && currentColorLog) clNameBack(currentColorLog, backBtn.closest('tr'), clRenderType);
+            if (e.target.id === 'pp-cl-lists-btn') {     // the lists are the shop's, not this log's: open even when the log is locked
+                openColorLogLists('base');
                 return;
             }
 

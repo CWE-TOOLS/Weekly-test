@@ -3,6 +3,7 @@
 <head>
 <script>
 (function () {
+  window.__COLOR_LOG_ITEMS_KEY = 'color_log_items_test';   // lists tried here never become the shop's lists
   // No refresh signal leaves this page: a live portal must never reload because of something tried here.
   try {
     var realWsSend = window.WebSocket.prototype.send;
@@ -51,6 +52,14 @@
       return Promise.resolve(new Response(null, { status: 204 }));
     }
     var bodyText = (init && typeof init.body === 'string') ? init.body : '';
+    if (/\/rest\/v1\/plant_schedule_settings/i.test(url) && /color_log_items_test/.test(decodeURIComponent(url) + bodyText)) {
+      var clM = (method || 'GET').toUpperCase();
+      if (clM === 'GET') {
+        var clKept = null; try { clKept = sessionStorage.getItem('demo_color_log_items'); } catch (e) {}
+        return Promise.resolve(new Response(clKept ? '[{"key":"color_log_items_test","value":' + clKept + '}]' : '[]', { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      }
+      if (clM === 'POST') { try { var clRow = JSON.parse(bodyText); clRow = Array.isArray(clRow) ? clRow[0] : clRow; sessionStorage.setItem('demo_color_log_items', JSON.stringify(clRow.value)); } catch (e) {} }
+    }
     if (!isWrite(url, method, bodyText)) return realFetch(input, init).then(function (res) {
       learn(url, res);
       if (MILL_MOVES.length && (method || 'GET').toUpperCase() === 'GET' && /\/rest\/v1\/task_descriptions/i.test(url) && res && res.ok) {
@@ -302,6 +311,7 @@ body.embed #toast { display: none; }
 
 <script type="module">
 import './src/utils/number-wheel-guard.js';   // the mouse wheel must not change a focused number box (user 2026-11-03)
+import { clBaseLine, clFiberRow, clIsFiberRow, clNorm, clTypeText } from './src/utils/color-log-items.js?v=20261231-2';   // ticket names: stray spaces ignored, both spellings read (2026-12-31)
 // ======================================================================
 // Config
 // ======================================================================
@@ -1002,16 +1012,16 @@ function renderBatchTicketCard({ colorLog, batch, project, castNumber, castDate,
     const pigMultiplier = applyPigReduction ? (1 - pigReductionPct / 100) : 1;
     const cb = (checked) => `<span class="bt-cb-box ${checked ? 'checked' : ''}"></span>`;
 
-    const findBase = (name) => (colorLog?.baseIngredients || []).find(i => (i.name || '').toLowerCase() === name.toLowerCase());
+    const findBase = (name) => (colorLog?.baseIngredients || []).find(i => clNorm(i?.name) === name.toLowerCase()) || (colorLog?.baseIngredients || []).find(i => clBaseLine(i?.name) === name.toLowerCase());   // "Forton ", "Royal Cement", "pozzitive" are found too (2026-12-31)
     const findAdd = (name) => {
         const list = colorLog?.additives || [];
         const key = name.toLowerCase();
-        return list.find(i => (i.name || '').toLowerCase() === key) || list.find(i => (i.name || '').toLowerCase().includes(key));
+        return list.find(i => clNorm(i?.name) === key) || list.find(i => clNorm(i?.name).includes(key));
     };
     const scaleBase = (name) => {
         const f = findBase(name);
-        if (!f || !f.weight) return { qty: '-', unit: f?.unit || 'lbs', type: f?.note || '' };
-        return { qty: roundSig(Number(f.weight) * scaleFactor, 2), unit: f.unit || 'lbs', type: f.note || '' };
+        if (!f || !f.weight) return { qty: '-', unit: f?.unit || 'lbs', type: clTypeText(f) };
+        return { qty: roundSig(Number(f.weight) * scaleFactor, 2), unit: f.unit || 'lbs', type: clTypeText(f) };
     };
     const scaleAdd = (name) => {
         const f = findAdd(name);
@@ -1033,11 +1043,11 @@ function renderBatchTicketCard({ colorLog, batch, project, castNumber, castDate,
         }).join('')
         : `<tr><td class="bt-label">Aggregate:</td><td class="bt-type">TYPE:</td><td class="bt-qty-label">QTY:</td><td class="bt-qty">-</td><td class="bt-unit">lbs</td></tr>`;
 
-    const fiberSrc = (colorLog?.additives || []).find(i => /fiber|fibre/i.test(i?.name || ''));
+    const fiberSrc = clFiberRow(colorLog?.additives);
     const fiberAmt = additiveAmount(fiberSrc);
     let fibers = (fiberSrc && fiberAmt != null)
-        ? { qty: roundSig(fiberAmt * scaleFactor, 2), unit: fiberSrc.unit || 'oz', type: fiberSrc.note || '' }
-        : { qty: '-', unit: fiberSrc?.unit || 'oz', type: fiberSrc?.note || '' };
+        ? { qty: roundSig(fiberAmt * scaleFactor, 2), unit: fiberSrc.unit || 'oz', type: clTypeText(fiberSrc) }
+        : { qty: '-', unit: fiberSrc?.unit || 'oz', type: clTypeText(fiberSrc) };
     // Cemfill override: back up batches always; Direct Cast face too. 18 lbs per 250 lbs sand.
     const overrideToCemfill = (batchType === 'firstBackUp' || batchType === 'finalBackUp') || (castMethod === 'directCast' && batchType === 'face');
     if (overrideToCemfill) fibers = { qty: roundSig(18 * (batchSandLbs / 250), 2), unit: 'lbs', type: 'Cemfill' };
@@ -1056,7 +1066,7 @@ function renderBatchTicketCard({ colorLog, batch, project, castNumber, castDate,
     const waterSrc = findBase('Water') || findAdd('Water');
     addAdmix(waterSrc?.name || 'Water', waterSrc?.note, waterBase.qty !== '-' ? waterBase : scaleAdd('Water'));
     for (const add of (colorLog?.additives || [])) {
-        if (!add || !add.name || /fiber|fibre/i.test(add.name)) continue;
+        if (!add || !add.name || clIsFiberRow(add, colorLog?.additives)) continue;
         const dose = additiveDose(add, batchType);
         if (dose.amt == null) continue;
         addAdmix(add.name, dose.overridden ? 'back up dose' : add.note, { qty: roundSig(dose.amt * scaleFactor, 2), unit: dose.unit });
@@ -1218,8 +1228,8 @@ function totalsRows(entries) {
         for (const ing of (log.baseIngredients || [])) {
             if (!ing?.name) continue;
             const unit = ing.unit || 'lbs';
-            const k = ing.name + '__' + unit;
-            if (!totals[k]) { totals[k] = { name: ing.name + (ing.note ? ' (' + ing.note + ')' : ''), total: 0, unit, category: 'dry' }; order.push(k); }
+            const k = String(ing.name).trim() + '__' + unit;
+            if (!totals[k]) { totals[k] = { name: String(ing.name).trim() + (ing.note ? ' (' + ing.note + ')' : ''), total: 0, unit, category: 'dry' }; order.push(k); }
         }
 
         for (const b of plan.batches) {
@@ -1231,7 +1241,7 @@ function totalsRows(entries) {
             for (const ing of (log.baseIngredients || [])) {
                 if (!ing?.weight || !ing?.name) continue;
                 const w = roundSig(Number(ing.weight) * scaleFactor, 4);
-                addTotal(ing.name, ing.name + (ing.note ? ' (' + ing.note + ')' : ''), w, ing.unit || 'lbs', 'dry');   // no Cowbay on this job
+                addTotal(String(ing.name).trim(), String(ing.name).trim() + (ing.note ? ' (' + ing.note + ')' : ''), w, ing.unit || 'lbs', 'dry');   // no Cowbay on this job
             }
             if (!(ticket.omitAggFinalBackup && isBackup)) {
                 for (const agg of (log.aggregates || [])) {
@@ -1244,9 +1254,9 @@ function totalsRows(entries) {
             } else if (isBackup || (isDirectCast && type === 'face')) {
                 addTotal('Fibers_override', 'Fibers - Cemfill', roundSig(18 * (batchSandLbs / 250), 4), 'lbs', 'dry');
             } else {
-                const fib = (log.additives || []).find(a => /fiber|fibre/i.test(a?.name || ''));
+                const fib = clFiberRow(log.additives);
                 const fibAmt = additiveAmount(fib);
-                if (fib && fibAmt != null) addTotal('Fibers', 'Fibers' + (fib.note ? ' (' + fib.note + ')' : ''), roundSig(fibAmt * scaleFactor, 4), fib.unit || 'g', 'additive');
+                if (fib && fibAmt != null) addTotal('Fibers', 'Fibers' + (clTypeText(fib) ? ' (' + clTypeText(fib) + ')' : ''), roundSig(fibAmt * scaleFactor, 4), fib.unit || 'g', 'additive');
             }
             for (const pig of (log.pigments || [])) {
                 if (!pig || pig.pct === '' || pig.pct == null) continue;
@@ -1256,7 +1266,7 @@ function totalsRows(entries) {
                 addTotal('pig_' + (pig.name || '_'), pig.name || '', roundSig(converted, 4), unit, 'pigment');
             }
             for (const add of (log.additives || [])) {
-                if (!add?.name || /fiber|fibre/i.test(add.name)) continue;
+                if (!add?.name || clIsFiberRow(add, log.additives)) continue;
                 const dose = additiveDose(add, type);
                 if (dose.amt == null) continue;
                 addTotal(add.name, add.name + (add.note ? ' (' + add.note + ')' : ''), roundSig(dose.amt * scaleFactor, 4), dose.unit, 'additive');

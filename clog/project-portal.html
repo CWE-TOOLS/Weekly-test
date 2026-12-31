@@ -3,6 +3,7 @@
 <head>
 <script>
 (function () {
+  window.__COLOR_LOG_ITEMS_KEY = 'color_log_items_test';   // lists tried here never become the shop's lists
   // No refresh signal leaves this page: a live portal must never reload because of something tried here.
   try {
     var realWsSend = window.WebSocket.prototype.send;
@@ -51,6 +52,14 @@
       return Promise.resolve(new Response(null, { status: 204 }));
     }
     var bodyText = (init && typeof init.body === 'string') ? init.body : '';
+    if (/\/rest\/v1\/plant_schedule_settings/i.test(url) && /color_log_items_test/.test(decodeURIComponent(url) + bodyText)) {
+      var clM = (method || 'GET').toUpperCase();
+      if (clM === 'GET') {
+        var clKept = null; try { clKept = sessionStorage.getItem('demo_color_log_items'); } catch (e) {}
+        return Promise.resolve(new Response(clKept ? '[{"key":"color_log_items_test","value":' + clKept + '}]' : '[]', { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      }
+      if (clM === 'POST') { try { var clRow = JSON.parse(bodyText); clRow = Array.isArray(clRow) ? clRow[0] : clRow; sessionStorage.setItem('demo_color_log_items', JSON.stringify(clRow.value)); } catch (e) {} }
+    }
     if (!isWrite(url, method, bodyText)) return realFetch(input, init).then(function (res) {
       learn(url, res);
       if (MILL_MOVES.length && (method || 'GET').toUpperCase() === 'GET' && /\/rest\/v1\/task_descriptions/i.test(url) && res && res.ok) {
@@ -108,7 +117,7 @@
     <link rel="stylesheet" href="src/styles/variables.css">
     <link rel="stylesheet" href="src/styles/base.css">
     <link rel="stylesheet" href="src/styles/buttons.css">
-    <link rel="stylesheet" href="src/styles/project-portal.css?v=20261231-1">
+    <link rel="stylesheet" href="src/styles/project-portal.css?v=20261231-2">
 
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
 </head>
@@ -232,6 +241,7 @@
                     <div class="pp-sc-sidebar-head">
                         <input type="text" id="pp-sc-search" class="pp-sc-search" placeholder="Filter standard colors..." autocomplete="off" />
                         <button type="button" id="pp-sc-new" class="pp-sc-new-btn">+ New</button>
+                        <button type="button" id="pp-sc-lists-btn" class="pp-cl-lists-btn" title="The names every color log picks from, and the unit each one starts with">Manage lists</button>
                     </div>
                     <div id="pp-sc-list" class="pp-sc-list"></div>
                 </aside>
@@ -764,6 +774,7 @@
                                         <input type="checkbox" id="pp-cl-multi-toggle">
                                         <span>Multiple color logs</span>
                                     </label>
+                                    <button type="button" id="pp-cl-lists-btn" class="pp-cl-lists-btn" title="The names every color log picks from, and the unit each one starts with">Manage lists</button>
                                     <span id="pp-cl-save-status" class="pp-cl-save-status"></span>
                                     <div class="pp-cl-menu" id="pp-cl-menu">
                                         <button type="button" id="pp-cl-menu-btn" class="pp-cl-menu-btn" aria-haspopup="true" aria-expanded="false" aria-label="More actions" title="More actions">&#x22EF;</button>
@@ -1442,7 +1453,7 @@
         <div id="pp-toast" class="pp-toast" hidden></div>
     </div>
 
-    <script type="module" src="src/pages/project-portal/project-portal-page.js?v=20261231-1"></script>
+    <script type="module" src="src/pages/project-portal/project-portal-page.js?v=20261231-2"></script>
     <script type="module" src="src/utils/auto-update.js?v=20261023-1"></script>
 </body>
 </html>

@@ -4181,27 +4181,24 @@ body.pp-printing .pp-tab-panel[data-panel="castings"] { display: none !important
 #pp-cl-pigments-table th:nth-child(4), #pp-cl-fillcoat-table th:nth-child(4),
 #pp-pcl-pigments-table th:nth-child(4), #pp-pcl-fillcoat-table th:nth-child(4) { width: auto !important; }
 #pp-cl-grout-table th:nth-child(2), #pp-pcl-grout-table th:nth-child(2) { width: 24% !important; }
-.pp-cl-ing-table select.pp-cl-odd,
-.pp-cl-ing-table .pp-cl-name-typed input {
+.pp-cl-ing-table select.pp-cl-odd {
     border-color: #d97706;
     background: #fffbeb;
     box-shadow: 0 0 0 1px #d97706 inset;
 }
-.pp-cl-name-typed {
-    display: flex;
-    gap: 2px;
-}
-.pp-cl-name-typed .pp-cl-name-back {
-    flex: 0 0 auto;
-    width: 22px;
-    padding: 0;
+.pp-cl-lists-btn {
     border: 1px solid var(--border-primary);
-    border-radius: 4px;
-    background: #f1f5f9;
-    color: var(--text-secondary);
-    font-size: 11px;
+    background: #fff;
+    color: var(--text-primary);
+    border-radius: 6px;
+    padding: 5px 12px;
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
     cursor: pointer;
+    white-space: nowrap;
 }
+.pp-cl-lists-btn:hover { background: #f1f5f9; }
 
 .pp-cl-input-suffix {
     display: flex;

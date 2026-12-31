@@ -3,6 +3,7 @@
 <head>
 <script>
 (function () {
+  window.__COLOR_LOG_ITEMS_KEY = 'color_log_items_test';   // lists tried here never become the shop's lists
   // No refresh signal leaves this page: a live portal must never reload because of something tried here.
   try {
     var realWsSend = window.WebSocket.prototype.send;
@@ -51,6 +52,14 @@
       return Promise.resolve(new Response(null, { status: 204 }));
     }
     var bodyText = (init && typeof init.body === 'string') ? init.body : '';
+    if (/\/rest\/v1\/plant_schedule_settings/i.test(url) && /color_log_items_test/.test(decodeURIComponent(url) + bodyText)) {
+      var clM = (method || 'GET').toUpperCase();
+      if (clM === 'GET') {
+        var clKept = null; try { clKept = sessionStorage.getItem('demo_color_log_items'); } catch (e) {}
+        return Promise.resolve(new Response(clKept ? '[{"key":"color_log_items_test","value":' + clKept + '}]' : '[]', { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      }
+      if (clM === 'POST') { try { var clRow = JSON.parse(bodyText); clRow = Array.isArray(clRow) ? clRow[0] : clRow; sessionStorage.setItem('demo_color_log_items', JSON.stringify(clRow.value)); } catch (e) {} }
+    }
     if (!isWrite(url, method, bodyText)) return realFetch(input, init).then(function (res) {
       learn(url, res);
       if (MILL_MOVES.length && (method || 'GET').toUpperCase() === 'GET' && /\/rest\/v1\/task_descriptions/i.test(url) && res && res.ok) {

@@ -8,6 +8,7 @@
  */
 import { escapeHtml } from '../utils/security-utils.js';
 import { roundSig, FROM_LBS, buildBatchPlan, getColorLogSandLbs } from '../utils/batch-calc.js';
+import { clBaseLine, clFiberRow, clIsFiberRow, clNorm, clTypeText } from '../utils/color-log-items.js?v=20261231-2';   // names: stray spaces ignored, both spellings read (2026-12-31)
 
 export const SLUMP_TARGET_DEFAULTS = { face: 6, firstBackUp: 5, finalBackUp: 5 }; // starting slump targets (in), by batch type
 
@@ -85,7 +86,7 @@ export function renderBatchTicketCard({
     const pigMultiplier = applyPigReduction ? (1 - pigReductionPct / 100) : 1;
     const cb = (checked) => `<span class="bt-cb-box ${checked ? 'checked' : ''}"></span>`;
 
-    const findBase = (name) => (colorLog?.baseIngredients || []).find(i => (i.name || '').toLowerCase() === name.toLowerCase());
+    const findBase = (name) => (colorLog?.baseIngredients || []).find(i => clNorm(i?.name) === name.toLowerCase()) || (colorLog?.baseIngredients || []).find(i => clBaseLine(i?.name) === name.toLowerCase());   // "Forton ", "Royal Cement", "pozzitive" are found too
     // Additives in the color log usually carry the full product name ("ADVA Flex",
     // "Forton VF-774", "Eclipse 4500"), so an exact match against the slot key would
     // miss them and leave the ticket showing a stale "-". Match exact first, then fall
@@ -93,14 +94,14 @@ export function renderBatchTicketCard({
     const findAdd  = (name) => {
         const list = colorLog?.additives || [];
         const key = name.toLowerCase();
-        return list.find(i => (i.name || '').toLowerCase() === key)
-            || list.find(i => (i.name || '').toLowerCase().includes(key));
+        return list.find(i => clNorm(i?.name) === key)
+            || list.find(i => clNorm(i?.name).includes(key));
     };
 
     const scaleBase = (name) => {
         const f = findBase(name);
-        if (!f || !f.weight) return { qty: '-', unit: f?.unit || 'lbs', type: f?.note || '' };
-        return { qty: roundSig(Number(f.weight) * scaleFactor, 2), unit: f.unit || 'lbs', type: f.note || '' };
+        if (!f || !f.weight) return { qty: '-', unit: f?.unit || 'lbs', type: clTypeText(f) };
+        return { qty: roundSig(Number(f.weight) * scaleFactor, 2), unit: f.unit || 'lbs', type: clTypeText(f) };
     };
     const scaleAdd = (name) => {
         const f = findAdd(name);
@@ -132,13 +133,13 @@ export function renderBatchTicketCard({
     }
 
     // Tolerant lookup so "Fiber" / "Fibers" / "fibre" all match.
-    const fiberSrc = (colorLog?.additives || []).find(i => /fiber|fibre/i.test(i?.name || ''));
+    const fiberSrc = clFiberRow(colorLog?.additives);   // "Nycon" / "Cemfil" typed as the name is the fiber too
     const fiberAmt = additiveAmount(fiberSrc);
     let fibers;
     if (fiberSrc && fiberAmt != null) {
-        fibers = { qty: roundSig(fiberAmt * scaleFactor, 2), unit: fiberSrc.unit || 'oz', type: fiberSrc.note || '' };
+        fibers = { qty: roundSig(fiberAmt * scaleFactor, 2), unit: fiberSrc.unit || 'oz', type: clTypeText(fiberSrc) };
     } else {
-        fibers = { qty: '-', unit: fiberSrc?.unit || 'oz', type: fiberSrc?.note || '' };
+        fibers = { qty: '-', unit: fiberSrc?.unit || 'oz', type: clTypeText(fiberSrc) };
     }
     // Cemfill override:
     //   - Spray Up: First Back Up & FINAL Back Up
@@ -177,7 +178,7 @@ export function renderBatchTicketCard({
 
     // 2. Every additive in order, scaled (skip fibers — shown under DRY BATCH).
     for (const add of (colorLog?.additives || [])) {
-        if (!add || !add.name || /fiber|fibre/i.test(add.name)) continue;
+        if (!add || !add.name || clIsFiberRow(add, colorLog?.additives)) continue;
         let amt = additiveAmount(add);
         if (amt == null) continue;
         let unit = add.unit || 'oz';
@@ -347,9 +348,9 @@ export function batchTotalsRows(entries) {
         for (const ing of (log?.baseIngredients || [])) {
             if (!ing?.name) continue;
             const unit = ing.unit || 'lbs';
-            const k = ing.name + '__' + unit;
+            const k = String(ing.name).trim() + '__' + unit;
             if (!totals[k]) {
-                totals[k] = { name: ing.name + (ing.note ? ' (' + ing.note + ')' : ''), total: 0, unit, category: 'dry' };
+                totals[k] = { name: String(ing.name).trim() + (ing.note ? ' (' + ing.note + ')' : ''), total: 0, unit, category: 'dry' };
                 orderKeys.push(k);
             }
             if ((ing.name || '').trim().toLowerCase() === 'sand' && hasBulkSand) {
@@ -375,7 +376,7 @@ export function batchTotalsRows(entries) {
                 if ((ing.name || '').trim().toLowerCase() === 'sand' && finalUsesCowbay && batchType === 'finalBackUp') {
                     addTotal('Sand_bulk', 'Sand - Bulk (Cowbay)', roundSig(w, 4), ing.unit || 'lbs', 'dry');
                 } else {
-                    addTotal(ing.name, ing.name + (ing.note ? ' (' + ing.note + ')' : ''), roundSig(w, 4), ing.unit || 'lbs', 'dry');
+                    addTotal(String(ing.name).trim(), String(ing.name).trim() + (ing.note ? ' (' + ing.note + ')' : ''), roundSig(w, 4), ing.unit || 'lbs', 'dry');
                 }
             }
 
@@ -401,10 +402,10 @@ export function batchTotalsRows(entries) {
                 const fibersLbs = 18 * (batchSandLbs / 250);
                 addTotal('Fibers_override', 'Fibers - Cemfill', roundSig(fibersLbs, 4), 'lbs', 'dry');
             } else {
-                const fib = (log?.additives || []).find(a => /fiber|fibre/i.test(a?.name || ''));
+                const fib = clFiberRow(log?.additives);
                 const fibAmt = additiveAmount(fib);
                 if (fib && fibAmt != null) {
-                    addTotal('Fibers', 'Fibers' + (fib.note ? ' (' + fib.note + ')' : ''), roundSig(fibAmt * scaleFactor, 4), fib.unit || 'g', 'additive');
+                    addTotal('Fibers', 'Fibers' + (clTypeText(fib) ? ' (' + clTypeText(fib) + ')' : ''), roundSig(fibAmt * scaleFactor, 4), fib.unit || 'g', 'additive');
                 }
             }
 
@@ -422,7 +423,7 @@ export function batchTotalsRows(entries) {
             // Additives (skip fibers — handled above)
             for (const add of (log?.additives || [])) {
                 if (!add?.name) continue;
-                if (/fiber|fibre/i.test(add.name)) continue;
+                if (clIsFiberRow(add, log?.additives)) continue;
                 let amt = additiveAmount(add);
                 if (amt == null) continue;
                 let unit = add.unit || 'oz';
