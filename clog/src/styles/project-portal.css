@@ -4173,9 +4173,9 @@ body.pp-printing .pp-tab-panel[data-panel="castings"] { display: none !important
 #pp-cl-aggregates-table th:nth-child(2), #pp-pcl-aggregates-table th:nth-child(2) { width: 22% !important; }
 #pp-cl-aggregates-table th:nth-child(3), #pp-pcl-aggregates-table th:nth-child(3) { width: 20% !important; }
 #pp-cl-pigments-table th:nth-child(1), #pp-cl-fillcoat-table th:nth-child(1),
-#pp-pcl-pigments-table th:nth-child(1), #pp-pcl-fillcoat-table th:nth-child(1) { width: 37% !important; }
+#pp-pcl-pigments-table th:nth-child(1), #pp-pcl-fillcoat-table th:nth-child(1) { width: 34% !important; }
 #pp-cl-pigments-table th:nth-child(2), #pp-cl-fillcoat-table th:nth-child(2),
-#pp-pcl-pigments-table th:nth-child(2), #pp-pcl-fillcoat-table th:nth-child(2) { width: 17% !important; }
+#pp-pcl-pigments-table th:nth-child(2), #pp-pcl-fillcoat-table th:nth-child(2) { width: 20% !important; }
 #pp-cl-pigments-table th:nth-child(3), #pp-cl-fillcoat-table th:nth-child(3),
 #pp-pcl-pigments-table th:nth-child(3), #pp-pcl-fillcoat-table th:nth-child(3) { width: 18% !important; }
 #pp-cl-pigments-table th:nth-child(4), #pp-cl-fillcoat-table th:nth-child(4),
